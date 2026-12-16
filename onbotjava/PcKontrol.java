@@ -176,15 +176,15 @@ public class PcKontrol {
     public static volatile double odoKd = 0.0008;
     /** En düşük hareket gücü: tekerin sürtünmeyi yenip dönmeye başladığı güç. */
     public static volatile double odoKs = 0.05;
-    /** Otonomda hızlanma sınırı: güç saniyede en fazla bu kadar artar (2.0 = 0.8'e ~0.4 sn). */
+    /** Hedefe giderken ortak rampada bir tekerin komut artışı (komut/sn). */
     public static volatile double odoIvme = 2.0;
 
     // ---------- TeleOp sürüş (sürücü hissi; PC sayfasından ayarlanır) ----------
-    /** TeleOp ileri/yan hızlanma: güç/sn (2.5 = tam hıza ~0.4 sn). Yavaşlama hep hızlı (10/sn). */
+    /** İleri/yana sürüşte ortak rampada bir tekerin komut artışı (komut/sn). */
     public static volatile double teleIvme = 2.5;
     /**
-     * TeleOp dönüş hızlanması: güç/sn. Yavaş kalkış: 1.2 ile tam dönüşe (0.6) ~0.5 sn'de çıkar,
-     * kısa dokunuşta robot az döner. Bırakınca hızlı durur.
+     * Yalnız dönüşte ortak rampada bir tekerin komut artışı (komut/sn).
+     * Öteleme ve dönüş birlikte istenirse iki ayar, komutların ağırlığına göre kullanılır.
      */
     public static volatile double teleDonusIvme = 1.2;
     /** Sağ çubuk tam itilince en yüksek dönüş gücü (0.1-1). Eskiden sabit 0.7. */
@@ -193,7 +193,7 @@ public class PcKontrol {
      * Dönüş çubuğu eğrisi üssü (1 = doğrusal, 2 = kare, 3 = küp). Büyüdükçe çubuğun başı daha
      * hassas (yarım itiş = 3'te %12,5 güç), uçta yine tam güç.
      */
-    public static volatile double teleDonusEgri = 3;
+    public static volatile double teleDonusEgri = 2;
     /** Kumanda merkezindeki sapmayı yok sayan eşik (0.10 = %10). */
     public static volatile double teleCubukOluBolgesi = 0.10;
 
@@ -658,9 +658,9 @@ public class PcKontrol {
             odoKp = oku(p, "odoKp", odoKp);
             odoKd = oku(p, "odoKd", odoKd);
             odoKs = oku(p, "odoKs", odoKs);
-            odoIvme = oku(p, "odoIvme", odoIvme);
-            teleIvme = oku(p, "teleIvme", teleIvme);
-            teleDonusIvme = oku(p, "teleDonusIvme", teleDonusIvme);
+            odoIvme = sinirla(sayi(p.getProperty("odoIvme"), odoIvme), 0.2, Sase.TEK_TEKER_ARTIS);
+            teleIvme = sinirla(sayi(p.getProperty("teleIvme"), teleIvme), 0.3, Sase.TEK_TEKER_ARTIS);
+            teleDonusIvme = sinirla(sayi(p.getProperty("teleDonusIvme"), teleDonusIvme), 0.3, Sase.TEK_TEKER_ARTIS);
             teleDonusOrani = oku(p, "teleDonusOrani", teleDonusOrani);
             teleDonusEgri = oku(p, "teleDonusEgri", teleDonusEgri);
             teleCubukOluBolgesi = cubukOluBolgesiniSinirla(oku(p, "teleCubukOluBolgesi", teleCubukOluBolgesi));
@@ -978,9 +978,9 @@ public class PcKontrol {
         if (q.containsKey("okp")) odoKp = sinirla(sayi(q.get("okp"), odoKp), 0, 0.05);
         if (q.containsKey("okd")) odoKd = sinirla(sayi(q.get("okd"), odoKd), 0, 0.01);
         if (q.containsKey("oks")) odoKs = sinirla(sayi(q.get("oks"), odoKs), 0, 0.3);
-        if (q.containsKey("oiv")) odoIvme = sinirla(sayi(q.get("oiv"), odoIvme), 0.2, 20);
-        if (q.containsKey("tiv")) teleIvme = sinirla(sayi(q.get("tiv"), teleIvme), 0.3, 20);
-        if (q.containsKey("tdi")) teleDonusIvme = sinirla(sayi(q.get("tdi"), teleDonusIvme), 0.3, 20);
+        if (q.containsKey("oiv")) odoIvme = sinirla(sayi(q.get("oiv"), odoIvme), 0.2, Sase.TEK_TEKER_ARTIS);
+        if (q.containsKey("tiv")) teleIvme = sinirla(sayi(q.get("tiv"), teleIvme), 0.3, Sase.TEK_TEKER_ARTIS);
+        if (q.containsKey("tdi")) teleDonusIvme = sinirla(sayi(q.get("tdi"), teleDonusIvme), 0.3, Sase.TEK_TEKER_ARTIS);
         if (q.containsKey("tdo")) teleDonusOrani = sinirla(sayi(q.get("tdo"), teleDonusOrani), 0.1, 1);
         if (q.containsKey("kkp")) kilitKp = sinirla(sayi(q.get("kkp"), kilitKp), 0, 0.1);
         if (q.containsKey("kkd")) kilitKd = sinirla(sayi(q.get("kkd"), kilitKd), 0, 0.05);

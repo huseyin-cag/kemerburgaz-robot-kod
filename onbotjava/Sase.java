@@ -67,7 +67,7 @@ public class Sase {
     public boolean shooterHizBekliyor;
 
     // Bir tekerin ve dört tekerin toplam güç artışı için saniyelik sınırlar.
-    private static final double TEK_TEKER_ARTIS = 2.5;
+    static final double TEK_TEKER_ARTIS = 2.5;
     private static final double TOPLAM_TEKER_ARTIS = 6.0;
     private static final double SHOOTER_RAMPA_ORANI = 0.6;
     private final double[] hedefGuc = new double[4];
@@ -157,6 +157,10 @@ public class Sase {
 
     /** Robot merkezli sürüş, değerler -1..1. yan: sağa (+), donus: saat yönünde (+). */
     public void surRobot(double ileri, double yan, double donus) {
+        surRobot(ileri, yan, donus, TEK_TEKER_ARTIS);
+    }
+
+    public void surRobot(double ileri, double yan, double donus, double artisSiniri) {
         boolean hareket = Math.abs(ileri) > 1e-4 || Math.abs(yan) > 1e-4 || Math.abs(donus) > 1e-4;
         if (!hareket) {
             if (aktifFren()) {
@@ -167,7 +171,7 @@ public class Sase {
         }
         frenBitisMs = 0;
         hizKontrolu(true);
-        tekerlereVer(ileri, yan, donus);
+        tekerlereVer(ileri, yan, donus, 1.0, artisSiniri);
     }
 
     /** Mecanum karışımı: robot çerçevesi komutunu dört tekere verir (hız kontrolü modu değişmez). */
@@ -176,6 +180,10 @@ public class Sase {
     }
 
     private void tekerlereVer(double ileri, double yan, double donus, double maxGuc) {
+        tekerlereVer(ileri, yan, donus, maxGuc, TEK_TEKER_ARTIS);
+    }
+
+    private void tekerlereVer(double ileri, double yan, double donus, double maxGuc, double artisSiniri) {
         yan *= YAN_KAZANC;
         if (DONUS_TERS) {
             donus = -donus;
@@ -195,7 +203,7 @@ public class Sase {
         double dt = sonTekerKomutNs == 0 ? 0.02 : Math.min(0.05, (simdi - sonTekerKomutNs) / 1e9);
         sonTekerKomutNs = simdi;
         double rampaDt = shooterHizBekliyor ? dt * SHOOTER_RAMPA_ORANI : dt;
-        tekerGucunuSinirla(rampaGucu, hedefGuc, rampaDt);
+        tekerGucunuSinirla(rampaGucu, hedefGuc, rampaDt, artisSiniri);
         gucYaz(0, solOn, rampaGucu[0]);
         gucYaz(1, solArka, rampaGucu[1]);
         gucYaz(2, sagOn, rampaGucu[2]);
@@ -203,7 +211,7 @@ public class Sase {
     }
 
     /** Güç azalışı anlıktır. Yön değişiminde yeni yönün gücü sıfırdan rampalanır. */
-    static void tekerGucunuSinirla(double[] guc, double[] hedef, double dt) {
+    static void tekerGucunuSinirla(double[] guc, double[] hedef, double dt, double artisSiniri) {
         double enBuyukArtis = 0;
         double toplamArtis = 0;
         for (int i = 0; i < guc.length; i++) {
@@ -213,7 +221,9 @@ public class Sase {
             enBuyukArtis = Math.max(enBuyukArtis, artis);
             toplamArtis += artis;
         }
-        double gerekenSure = Math.max(enBuyukArtis / TEK_TEKER_ARTIS, toplamArtis / TOPLAM_TEKER_ARTIS);
+        double tekTekerSiniri = Double.isFinite(artisSiniri)
+                ? Math.max(0.05, Math.min(TEK_TEKER_ARTIS, artisSiniri)) : TEK_TEKER_ARTIS;
+        double gerekenSure = Math.max(enBuyukArtis / tekTekerSiniri, toplamArtis / TOPLAM_TEKER_ARTIS);
         if (gerekenSure <= dt) {
             System.arraycopy(hedef, 0, guc, 0, guc.length);
             return;
@@ -328,10 +338,14 @@ public class Sase {
      * (sürücüden uzağa). Kırmızıda 0, mavide π.
      */
     public void surSaha(double ileri, double yan, double donus, double surucuYonuRad) {
+        surSaha(ileri, yan, donus, surucuYonuRad, TEK_TEKER_ARTIS);
+    }
+
+    public void surSaha(double ileri, double yan, double donus, double surucuYonuRad, double artisSiniri) {
         double h = aciRad() - surucuYonuRad;
         double robotIleri = ileri * Math.cos(h) - yan * Math.sin(h);
         double robotYan = ileri * Math.sin(h) + yan * Math.cos(h);
-        surRobot(robotIleri, robotYan, donus);
+        surRobot(robotIleri, robotYan, donus, artisSiniri);
     }
 
     /**

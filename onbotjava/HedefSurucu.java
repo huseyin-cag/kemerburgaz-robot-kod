@@ -53,13 +53,10 @@ public class HedefSurucu {
      */
     private boolean gecis;
     private double gecisYaricap, sonrakiMm;
-    /** Önceki hareket geçişti: baslat() sürüş komutlarını sıfırlamasın (robot yavaşlamasın). */
-    private boolean hizKoru;
     private boolean takiliBekliyor;
     private final ElapsedTime takilmaSayac = new ElapsedTime();
     private final ElapsedTime hareketSayac = new ElapsedTime();
     private final ElapsedTime varisSayac = new ElapsedTime();
-    private double kIleri, kYan, kDonus;
 
     // ---------------- Eğri yol ve "yola bak" (2026-12-08) ----------------
     /**
@@ -257,10 +254,6 @@ public class HedefSurucu {
         egriX = egriY = egriS = egriK = null;
         egriIndeks = 0;
         yolaBak = false;
-        if (!hizKoru) {
-            kIleri = kYan = kDonus = 0;
-        }
-        hizKoru = false;
         donusPid.sifirla();
         hareketSayac.reset();
     }
@@ -269,7 +262,6 @@ public class HedefSurucu {
         if (aktif) {
             bitir(s, neden);
             s.dur();
-            hizKoru = false;
         }
     }
 
@@ -386,11 +378,8 @@ public class HedefSurucu {
             return;
         }
 
-        double adim = PcKontrol.odoIvme * dt;
-        kIleri = sinirliYaklas(kIleri, ileri, adim);
-        kYan = sinirliYaklas(kYan, -sola, adim);    // surRobot: yan sağa (+)
-        kDonus = sinirliYaklas(kDonus, -w, adim);   // surRobot: dönüş saat yönünde (+)
-        s.surRobot(kIleri, kYan, kDonus);
+        // Şase normalizasyonu ve tek teker rampasını uygular; rota profili burada kalır.
+        s.surRobot(ileri, -sola, -w, PcKontrol.odoIvme);
     }
 
     /**
@@ -494,7 +483,6 @@ public class HedefSurucu {
     /** Geçiş noktası tamam: motorlar durdurulmaz, sıradaki hareket bu hızdan devam eder. */
     private void gecisBitti(Sase s) {
         bitir(s, "GECILDI (durmadan)");
-        hizKoru = true;
     }
 
     private void bitir(Sase s, String neden) {
@@ -543,14 +531,4 @@ public class HedefSurucu {
         return d;
     }
 
-    private static double sinirliYaklas(double simdi, double hedef, double adim) {
-        if (simdi != 0 && Math.signum(hedef) != Math.signum(simdi)) {
-            return Math.abs(hedef) <= adim ? hedef : Math.signum(hedef) * adim;
-        }
-        if (Math.abs(hedef) <= Math.abs(simdi)) {
-            return hedef;
-        }
-        double fark = hedef - simdi;
-        return Math.abs(fark) <= adim ? hedef : simdi + Math.signum(fark) * adim;
-    }
 }

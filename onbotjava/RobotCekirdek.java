@@ -30,15 +30,6 @@ public class RobotCekirdek {
         public boolean sayfaKomutlari = true;
     }
 
-    /**
-     * Hızlanma: saniyede bu kadar (2.5 = tam hıza ~0.4 sn'de çıkar). 2026-12-05: 6'dan
-     * (~0.17 sn) indirildi. Akım kaydında her sert kalkışta 4 sürüş motoru birlikte ~25 A
-     * çekiyordu (akü 7.3 V'a düşüyor, 20 A ana sigorta ısınıyordu).
-     */
-    private static final double HIZLANMA = 2.5;   // varsayılan; TeleOp PcKontrol.teleIvme'yi kullanır
-    /** Yavaşlama: tuş/çubuk bırakılınca robot çabuk dursun. */
-    private static final double YAVASLAMA = 10.0;
-
     // ---------- Sigorta koruması (yalnız TeleOp) ----------
     /**
      * Toplam akımın (Control Hub + Expansion Hub, AkimKaydi ölçer) SIGORTA_SUZGEC_SN'lik
@@ -73,7 +64,6 @@ public class RobotCekirdek {
      * ateşte otomatik nişan ve atış noktasına gitme YOK. Her TeleOp normal modda başlar.
      */
     private boolean manuelMod = false;
-    private double ileri, yan, donus;
     private static final double BEKLEME_TUTMA_MAX_GUC = 0.35;
     private final DonusPid beklemePid = new DonusPid();
     private boolean beklemeKilidiHazir, beklemeKilidiAktif;
@@ -393,7 +383,6 @@ public class RobotCekirdek {
         }
         if (!g.baglanti) {
             oto.iptal(sase, "IPTAL: baglanti koptu");
-            ileri = yan = donus = 0;
             sase.dur();
         } else if (oto.aktif()) {
             if (surucuGirdisi) {
@@ -401,7 +390,6 @@ public class RobotCekirdek {
             } else {
                 oto.guncelle(sase, dt);
             }
-            ileri = yan = donus = 0;
         } else {
             // ATIŞ KİLİDİ: ateş basılı ve nişan alınırken sürücü sol çubuğa dokunmuyorsa robot
             // kilitlendiği noktada sert tutulur (itmeye direnir, kaydıysa geri gelir).
@@ -412,13 +400,10 @@ public class RobotCekirdek {
             }
             kilitAktif = kilitIste;
             if (kilitAktif) {
-                ileri = yan = 0;
-                donus = nisanDonus;
                 kilitKayma = Math.hypot(kilitX - sase.getX(), kilitY - sase.getY());
                 sase.konumuTut(kilitX, kilitY, nisanDonus);
             } else if (!surucuGirdisi && !nisanAktif) {
                 kilitKayma = 0;
-                ileri = yan = donus = 0;
                 beklemeKonumunuTut(dt);
             } else {
                 if (surucuGirdisi && !manuelMod && !nisanAktif && sase.pinpointHazir()) {
@@ -426,15 +411,12 @@ public class RobotCekirdek {
                     beklemeKilidiAktif = false;
                 }
                 kilitKayma = 0;
-                ileri = yaklas(ileri, g.ileri, dt, PcKontrol.teleIvme);
-                yan = yaklas(yan, g.yan, dt, PcKontrol.teleIvme);
-                // Nişan alırken dönüşü robot yönetir; sürücü yine ileri/yana gidebilir.
-                // Sürücünün dönüşü ayrı, daha yavaş kalkar (PcKontrol.teleDonusIvme).
-                donus = nisanAktif ? nisanDonus : yaklas(donus, g.donus, dt, PcKontrol.teleDonusIvme);
+                double donus = nisanAktif ? nisanDonus : g.donus;
+                double artisSiniri = teleOpArtisSiniri(g.ileri, g.yan, nisanAktif ? 0 : g.donus);
                 if (sahaMerkezli && sase.pinpointHazir()) {
-                    sase.surSaha(ileri, yan, donus, Math.toRadians(surucuYonu));
+                    sase.surSaha(g.ileri, g.yan, donus, Math.toRadians(surucuYonu), artisSiniri);
                 } else {
-                    sase.surRobot(ileri, yan, donus);
+                    sase.surRobot(g.ileri, g.yan, donus, artisSiniri);
                 }
             }
         }
@@ -606,18 +588,11 @@ public class RobotCekirdek {
         mesajZamani = System.currentTimeMillis();
     }
 
-    /** Hedefe doğru sınırlı hızla yaklaş: hızlanırken yumuşak, yavaşlarken sert. */
-    private static double yaklas(double simdi, double hedef, double dt) {
-        return yaklas(simdi, hedef, dt, HIZLANMA);
-    }
-
-    private static double yaklas(double simdi, double hedef, double dt, double hizlanma) {
-        boolean hizlaniyor = Math.abs(hedef) > Math.abs(simdi) && Math.signum(hedef) * Math.signum(simdi) >= 0;
-        double adim = (hizlaniyor ? hizlanma : YAVASLAMA) * dt;
-        double fark = hedef - simdi;
-        if (Math.abs(fark) <= adim) {
-            return hedef;
-        }
-        return simdi + Math.signum(fark) * adim;
+    /** Tek rampanın hızını öteleme ve sürücü dönüş komutunun ağırlığına göre seçer. */
+    static double teleOpArtisSiniri(double ileri, double yan, double donus) {
+        double otelenme = Math.hypot(ileri, yan);
+        double donusBuyuklugu = Math.abs(donus);
+        double donusPayi = donusBuyuklugu == 0 ? 0 : donusBuyuklugu / (otelenme + donusBuyuklugu);
+        return PcKontrol.teleIvme + donusPayi * (PcKontrol.teleDonusIvme - PcKontrol.teleIvme);
     }
 }
