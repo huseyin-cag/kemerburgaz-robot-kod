@@ -194,6 +194,12 @@ public class PcKontrol {
      * hassas (yarım itiş = 3'te %12,5 güç), uçta yine tam güç.
      */
     public static volatile double teleDonusEgri = 3;
+    /** Kumanda merkezindeki sapmayı yok sayan eşik (0.10 = %10). */
+    public static volatile double teleCubukOluBolgesi = 0.10;
+
+    private static double cubukOluBolgesiniSinirla(double deger) {
+        return Double.isFinite(deger) ? sinirla(deger, 0.05, 0.45) : teleCubukOluBolgesi;
+    }
 
     // ---------- Atış kilidi (TeleOp: ateş basılıyken konumu sert tutar) ----------
     /** Konum hatası kazancı: güç / mm (0.012 = 25 mm'de 0.3, 50 mm'de 0.6). */
@@ -573,6 +579,7 @@ public class PcKontrol {
             p.setProperty("teleDonusIvme", String.valueOf(teleDonusIvme));
             p.setProperty("teleDonusOrani", String.valueOf(teleDonusOrani));
             p.setProperty("teleDonusEgri", String.valueOf(teleDonusEgri));
+            p.setProperty("teleCubukOluBolgesi", String.valueOf(teleCubukOluBolgesi));
             p.setProperty("kilitKp", String.valueOf(kilitKp));
             p.setProperty("kilitKd", String.valueOf(kilitKd));
             p.setProperty("kilitMaxGuc", String.valueOf(kilitMaxGuc));
@@ -656,6 +663,7 @@ public class PcKontrol {
             teleDonusIvme = oku(p, "teleDonusIvme", teleDonusIvme);
             teleDonusOrani = oku(p, "teleDonusOrani", teleDonusOrani);
             teleDonusEgri = oku(p, "teleDonusEgri", teleDonusEgri);
+            teleCubukOluBolgesi = cubukOluBolgesiniSinirla(oku(p, "teleCubukOluBolgesi", teleCubukOluBolgesi));
             kilitKp = oku(p, "kilitKp", kilitKp);
             kilitKd = oku(p, "kilitKd", kilitKd);
             kilitMaxGuc = oku(p, "kilitMaxGuc", kilitMaxGuc);
@@ -978,6 +986,7 @@ public class PcKontrol {
         if (q.containsKey("kkd")) kilitKd = sinirla(sayi(q.get("kkd"), kilitKd), 0, 0.05);
         if (q.containsKey("kmx")) kilitMaxGuc = sinirla(sayi(q.get("kmx"), kilitMaxGuc), 0, 1);
         if (q.containsKey("tde")) teleDonusEgri = sinirla(sayi(q.get("tde"), teleDonusEgri), 1, 4);
+        if (q.containsKey("tob")) teleCubukOluBolgesi = cubukOluBolgesiniSinirla(sayi(q.get("tob"), teleCubukOluBolgesi));
         if (q.containsKey("oyk")) odoYanKp = sinirla(sayi(q.get("oyk"), odoYanKp), 0, 0.05);
         if (q.containsKey("omax")) odoMaxHiz = sinirla(sayi(q.get("omax"), odoMaxHiz), 0.05, 1);
         if (q.containsKey("akp")) aciKp = sinirla(sayi(q.get("akp"), aciKp), 0, 0.2);
@@ -1137,6 +1146,7 @@ public class PcKontrol {
                 .append(",\"tdi\":").append(sayiJs(teleDonusIvme))
                 .append(",\"tdo\":").append(sayiJs(teleDonusOrani))
                 .append(",\"tde\":").append(sayiJs(teleDonusEgri))
+                .append(",\"tob\":").append(sayiJs(teleCubukOluBolgesi))
                 .append(",\"kkp\":").append(sayiJs(kilitKp))
                 .append(",\"kkd\":").append(sayiJs(kilitKd))
                 .append(",\"kmx\":").append(sayiJs(kilitMaxGuc))

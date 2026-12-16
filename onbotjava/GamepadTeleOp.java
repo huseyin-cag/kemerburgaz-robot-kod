@@ -64,11 +64,6 @@ public abstract class GamepadTeleOp extends OpMode {
     }
 
     private static final double NORMAL_HIZ = 1.0;
-    /**
-     * Çubuk ölü bölgesi. Bu kol Driver Station'da dokunulmadan 0.15-0.30 okuyor (stick drift);
-     * bu değerin altı yok sayılır. Kol değişirse/düzelirse düşürülebilir.
-     */
-    private static final double OLU_BOLGE = 0.35;
     private static final double TETIK_ESIGI = 0.3;
     private static final double RPM_ADIMI = 50;
     /** Bilgisayar gamepad'i bu kadar süredir veri yollamıyorsa Driver Station gamepad'ine geç. */
@@ -117,7 +112,6 @@ public abstract class GamepadTeleOp extends OpMode {
     private boolean cubuklarOrtalandi = false;
     /** R1 / RB ile açılıp kapanan shooter. */
     private boolean shooterAcik = false;
-    private static final double ORTA_ESIGI = OLU_BOLGE;
     /** Maç kaydı; START'ta başlar, STOP'ta özet yazılır (MacKaydi). */
     private MacKaydi kayit;
 
@@ -326,8 +320,7 @@ public abstract class GamepadTeleOp extends OpMode {
             ly = gamepad1.left_stick_y;
             rx = gamepad1.right_stick_x;
         }
-        if (!cubuklarOrtalandi && Math.abs(lx) < ORTA_ESIGI && Math.abs(ly) < ORTA_ESIGI
-                && Math.abs(rx) < ORTA_ESIGI) {
+        if (!cubuklarOrtalandi && cubuklarOrtada(lx, ly, rx)) {
             cubuklarOrtalandi = true;
         }
         if (!cubuklarOrtalandi) {
@@ -373,25 +366,29 @@ public abstract class GamepadTeleOp extends OpMode {
                 + "\n\n" + YARDIM;
     }
 
-    /** Ölü bölge + kare alma: çubuğun ortasında hassas, ucunda tam güç. */
     /** Dönüş çubuğu: ölü bölge + PcKontrol.teleDonusEgri üssü (başı hassas, uçta tam). */
     private static double sekilDonus(double v) {
-        double a = Math.abs(v);
-        if (a < OLU_BOLGE) {
-            return 0;
-        }
-        double o = Math.min(1.0, (a - OLU_BOLGE) / (1.0 - OLU_BOLGE));
-        return Math.signum(v) * Math.pow(o, PcKontrol.teleDonusEgri);
+        return cubukKomutu(v, PcKontrol.teleDonusEgri);
     }
 
-    private static double sekil(double v) {
+    /** Ölü bölge + kare alma: çubuğun ortasında hassas, ucunda tam komut. */
+    static double sekil(double v) {
+        return cubukKomutu(v, 2);
+    }
+
+    static boolean cubuklarOrtada(double lx, double ly, double rx) {
+        double esik = PcKontrol.teleCubukOluBolgesi;
+        return Math.abs(lx) <= esik && Math.abs(ly) <= esik && Math.abs(rx) <= esik;
+    }
+
+    static double cubukKomutu(double v, double us) {
+        double esik = PcKontrol.teleCubukOluBolgesi;
         double a = Math.abs(v);
-        if (a < OLU_BOLGE) {
+        if (!Double.isFinite(a) || a <= esik) {
             return 0;
         }
-        // Ölü bölgenin üstünü 0..1'e yeniden ölçekle: hassasiyet kaybolmasın, uçta tam güç.
-        double o = Math.min(1.0, (a - OLU_BOLGE) / (1.0 - OLU_BOLGE));
-        return Math.signum(v) * o * o;
+        double o = Math.min(1.0, (a - esik) / (1.0 - esik));
+        return Math.copySign(Math.pow(o, us), v);
     }
 
     @Override

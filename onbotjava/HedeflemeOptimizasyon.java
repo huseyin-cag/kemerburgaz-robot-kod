@@ -26,7 +26,6 @@ import org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit
 @TeleOp(name = "Hedefleme Optimizasyon", group = "Test")
 public class HedeflemeOptimizasyon extends OpMode {
 
-    private static final double OLU_BOLGE = 0.35;
     private static final double SURUS_HIZI = 0.5;
     private static final double TETIK_ESIGI = 0.3;
 
@@ -151,13 +150,12 @@ public class HedeflemeOptimizasyon extends OpMode {
         if (konumSifirla) {
             sase.konumYaz(basX, basY, basAci);
         }
-        if (!cubuklarOrtalandi && Math.abs(lx) < OLU_BOLGE && Math.abs(ly) < OLU_BOLGE
-                && Math.abs(rx) < OLU_BOLGE) {
+        if (!cubuklarOrtalandi && GamepadTeleOp.cubuklarOrtada(lx, ly, rx)) {
             cubuklarOrtalandi = true;
         }
-        double ileri = cubuklarOrtalandi ? sekil(-ly) * SURUS_HIZI : 0;
-        double yan = cubuklarOrtalandi ? sekil(lx) * SURUS_HIZI : 0;
-        double donus = cubuklarOrtalandi ? sekil(rx) * SURUS_HIZI * 0.7 : 0;
+        double ileri = cubuklarOrtalandi ? GamepadTeleOp.sekil(-ly) * SURUS_HIZI : 0;
+        double yan = cubuklarOrtalandi ? GamepadTeleOp.sekil(lx) * SURUS_HIZI : 0;
+        double donus = cubuklarOrtalandi ? GamepadTeleOp.sekil(rx) * SURUS_HIZI * 0.7 : 0;
 
         // ---- Nişan: robotun bulunduğu yarımdaki hücre girişine ----
         ustYari = Saha.ustYarida(sase.getY(), ustYari);
@@ -246,15 +244,6 @@ public class HedeflemeOptimizasyon extends OpMode {
         String metin = sb.toString();
         telemetry.addLine(metin);
         PcKontrol.durumYaz(metin);
-    }
-
-    private static double sekil(double v) {
-        double a = Math.abs(v);
-        if (a < OLU_BOLGE) {
-            return 0;
-        }
-        double o = Math.min(1.0, (a - OLU_BOLGE) / (1.0 - OLU_BOLGE));
-        return Math.signum(v) * o * o;
     }
 
     @Override

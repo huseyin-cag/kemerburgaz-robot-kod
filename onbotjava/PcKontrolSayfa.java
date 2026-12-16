@@ -94,6 +94,7 @@ public class PcKontrolSayfa {
             + "<div><label>TeleOp donus hizlanma (guc/sn, kucuk = yavas kalkis)</label><input data-k='tdi'></div>"
             + "<div><label>TeleOp en yuksek donus (0.1-1)</label><input data-k='tdo'></div>"
             + "<div><label>TeleOp donus egrisi (1 dogrusal - 3 kup)</label><input data-k='tde'></div>"
+            + "<div><label>TeleOp cubuk olu bolgesi (0.10 = %10)</label><input data-k='tob' type='number' min='0.05' max='0.45' step='0.01'></div>"
             + "<div><label>Atis kilidi kP (guc/mm)</label><input data-k='kkp'></div>"
             + "<div><label>Atis kilidi kD (guc/(mm/sn))</label><input data-k='kkd'></div>"
             + "<div><label>Atis kilidi en yuksek guc (0 = kapali)</label><input data-k='kmx'></div>"
