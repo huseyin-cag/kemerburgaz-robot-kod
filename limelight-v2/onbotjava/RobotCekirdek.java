@@ -1,0 +1,560 @@
+package org.firstinspires.ftc.teamcode;
+
+import com.qualcomm.robotcore.hardware.HardwareMap;
+
+/**
+ * TeleOp'ların ortak beyni: şase sürüşü, shooter/feeder/intake ve sayfadan gelen otonom
+ * (Git/Dön) komutları. PC TeleOp (klavye) ve Gamepad TeleOp aynı çekirdeği kullanır;
+ * sadece girdiyi farklı yerden okurlar.
+ */
+public class RobotCekirdek {
+
+    /** Her döngüde OpMode'un doldurduğu girdiler. */
+    public static class Girdi {
+        /** -1..1, hız çarpanı uygulanmış. yan: sağa (+), donus: saat yönünde (+). */
+        public double ileri, yan, donus;
+        public boolean shooter, ates, ters;
+        /** Feeder'ı elle çalıştır (basılı tutulduğu sürece; shooter hızına bakmaz). */
+        public boolean feederManuel;
+        /** Bu döngüde bir kez basıldı mı (aç/kapa tuşları). */
+        public boolean intakeDegistir, sahaDegistir, aciSifirla, konumSifirla;
+        /** Flower mek aç / kapa (bir kez basıldı). */
+        public boolean flowerDegistir;
+        /** İki shooter birlikte / sadece 1. shooter (port 1) / sadece 2. shooter (port 0). */
+        public double rpmDegisim, rpm1Degisim, rpm2Degisim;
+        /** Flower servosunu kaydır: işaret yönü verir (+ / -), bir basışta FlowerMek.KAYDIRMA_DERECE. */
+        public double flowerKaydir;
+        /** false ise robot durur (sayfa bağlantısı koptu vb.). */
+        public boolean baglanti = true;
+        /** Sayfanın odometri panelindeki Git/Dön komutları işlensin mi. */
+        public boolean sayfaKomutlari = true;
+    }
+
+    /**
+     * Hızlanma: saniyede bu kadar (2.5 = tam hıza ~0.4 sn'de çıkar). 2026-12-05: 6'dan
+     * (~0.17 sn) indirildi. Akım kaydında her sert kalkışta 4 sürüş motoru birlikte ~25 A
+     * çekiyordu (akü 7.3 V'a düşüyor, 20 A ana sigorta ısınıyordu).
+     */
+    private static final double HIZLANMA = 2.5;   // varsayılan; TeleOp PcKontrol.teleIvme'yi kullanır
+    /** Yavaşlama: tuş/çubuk bırakılınca robot çabuk dursun. */
+    private static final double YAVASLAMA = 10.0;
+
+    // ---------- Sigorta koruması (yalnız TeleOp) ----------
+    /**
+     * Toplam akımın (Control Hub + Expansion Hub, AkimKaydi ölçer) SIGORTA_SUZGEC_SN'lik
+     * ortalaması bunu geçerse sürüş gücü kısılır. Kısa kalkışlar (0.3-0.5 sn) ortalamayı
+     * buraya çıkaramaz; yalnız saniyelerce süren sert sürüşte devreye girer.
+     */
+    private static final double SIGORTA_KORUMA_A = 17.0;
+    private static final double SIGORTA_SUZGEC_SN = 2.0;
+    /** Ortalama sınırı her 1 A aşınca sürüş gücü bu kadar kısılır. */
+    private static final double SIGORTA_KAZANC = 0.08;
+    /** Koruma sürüşü bundan fazla kısmaz. */
+    private static final double EN_AZ_SURUS_ORANI = 0.5;
+    private double ortalamaAkim = 0;
+
+    public final Sase sase;
+    /** Expansion Hub bulunamazsa null kalır; şase yine de sürülür. */
+    public final Atici atici;
+    public final HedefSurucu oto = new HedefSurucu();
+    /** Servo konfigürasyonda yoksa da oluşur; komutlar sessizce atlanır. */
+    public final FlowerMek flower;
+    /**
+     * TeleOp her zaman "flower kapalı" bilgisiyle başlar. OpMode durunca servo serbest kalır,
+     * yani önceki OpMode'un "açık" bilgisi artık doğru değil; ayrıca intake'i kendiliğinden
+     * açıyordu. Flower'ı açmak için B / Daire.
+     */
+    private boolean flowerAcik = false;
+    private final String aticiHatasi;
+
+    private boolean sahaMerkezli = true;
+    /**
+     * TAM MANUEL mod (Back / Share): robot merkezli sürüş, 1. shooter sabit Atici.MANUEL_RPM,
+     * ateşte otomatik nişan ve atış noktasına gitme YOK. Her TeleOp normal modda başlar.
+     */
+    private boolean manuelMod = false;
+    private double ileri, yan, donus;
+    private String mesaj = "";
+    private long mesajZamani = 0;
+
+    public RobotCekirdek(HardwareMap hw) {
+        sase = new Sase(hw);
+        Atici a = null;
+        String hata = "";
+        try {
+            a = new Atici(hw);
+        } catch (Exception e) {
+            hata = e.getMessage();
+        }
+        atici = a;
+        aticiHatasi = hata;
+        flower = new FlowerMek(hw);
+        // INIT'ten itibaren servo KAPALI açıda (kolun takıldığı 0 noktası) sinyalle tutulur:
+        // sinyalsiz servo güçsüz kalıyor, kol yerçekimiyle serbest dönüyordu.
+        flower.kapat();
+        AtisNoktaTesti.oturumBasladi();
+    }
+
+    /**
+     * Flower servosunu KAPALI konuma komut verip tutar. TeleOp START'ında çağrılır: INIT'te servo
+     * hiç komut almadığı için güçsüz kalıyor ve mek yerçekimiyle açılıyordu.
+     */
+    public void flowerKapaliTut() {
+        flowerAcik = false;
+        flower.ayarla(false);
+    }
+
+    public void sahaMerkezliYap(boolean saha) {
+        sahaMerkezli = saha;
+        manuelMod = false;
+    }
+
+    public boolean manuelMod() {
+        return manuelMod;
+    }
+
+    // İttifak ayarları (Red/Blue TeleOp). Varsayılan: başlangıç (0,0,0), sürücü yönü 0.
+    private double baslangicX = 0, baslangicY = 0, baslangicAci = 0;
+    private double surucuYonu = 0;
+
+    /**
+     * @param surucuYonuDerece sürücünün sahaya baktığı yön; saha merkezli sürüşte "ileri" bu
+     *                         yöndür ve "açıyı sıfırla" robotun açısını bu değere ayarlar.
+     */
+    public void ittifakAyarla(double xMm, double yMm, double aciDerece, double surucuYonuDerece) {
+        baslangicX = xMm;
+        baslangicY = yMm;
+        baslangicAci = aciDerece;
+        surucuYonu = surucuYonuDerece;
+    }
+
+    // ---------------- Atışta hedefe dönme (nişan) ----------------
+    /**
+     * Shooter'ın robotun hangi yönüne attığı (derece): 0 = robotun önü, 180 = arkası.
+     * Robot hedefe bu yönü çevirir.
+     */
+    public static final double ATIS_YONU_DERECE = 0;
+    // Nişan hata payı (açı hatası bu kadar küçükse nişan hazır): PcKontrol.nisanTolerans (sayfadan).
+    /** Nişan hazır sayılması için dönüş hızı bundan küçük olmalı (derece/sn). */
+    public static final double NISAN_DURMUS_DERECE_SN = 30;
+
+    private boolean hedefVar = false;
+    /** İttifakın hive merkezi; nişan robotun yarımındaki hücrenin ağzına alınır. */
+    private double hedefX, hedefY;
+    private boolean ustYari = false;
+    /** Ağızda en güvenli nişan noktası (robot kıpırdamadıkça sabit; dönerken titremez). */
+    private final HucreNisan hucreNisan = new HucreNisan();
+
+    /**
+     * Robotun bulunduğu yarımdaki hücre girişi {x, y}: RPM MESAFESİ buna göre (RPM tablosu,
+     * 1145 mm referansı). Robotun döndüğü yön bu değil, nisanNoktasi().
+     */
+    private double[] hedefGirisi() {
+        ustYari = Saha.ustYarida(sase.getY(), ustYari);
+        return Saha.hucreGirisi(hedefX, hedefY, ustYari);
+    }
+
+    /** Robotun yarımındaki hücrenin ağzında, bu konumdan topun en rahat gireceği nokta. */
+    private HucreNisan.Nokta nisanNoktasi() {
+        ustYari = Saha.ustYarida(sase.getY(), ustYari);
+        return hucreNisan.nokta(sase.getX(), sase.getY(), hedefX, hedefY, ustYari);
+    }
+    private boolean nisanAktif, nisanHazir, oncekiNisanAktif;
+    /** Atış kilidi: ateş basılı + nişan aktif + sürücü sol çubuğa dokunmuyor. */
+    private boolean kilitAktif = false;
+    private double kilitX, kilitY, kilitKayma;
+    private boolean atisBolgesinde = true;
+    private double nisanHedefAci, nisanHatasi;
+    /** Nişan dönüşü (otonom Git/Dön ve atış noktasına gidişle aynı ayarlı PID). */
+    private final DonusPid nisanPid = new DonusPid();
+
+    // ---------------- Ateşte atış noktasına gitme ----------------
+    /**
+     * true: ateş tuşuna basınca robot, bulunduğu yarıdaki hücrenin ölçülen atış bölgesinde
+     * kendisine en yakın noktaya gider (Saha.bolgedekiAtisNoktasi; zaten bölgedeyse gitmez),
+     * sonra nişan alıp atar. (2026-12-06: kısa süre tek noktaya gidiyordu, alana geri dönüldü.)
+     * Tuş bırakılırsa ya da çubuğa dokunulursa gitme iptal olur (çubukla iptal edilirse
+     * robot bulunduğu yerden nişan alır).
+     */
+    public static final boolean ATISA_GIT = true;
+    /** Robot atış noktasına bu kadar yakınsa (mm ve derece) gidilmez, yerinde nişan alınır. */
+    private static final double ATIS_NOKTASI_YAKIN_MM = 40;
+    private static final double ATIS_NOKTASI_YAKIN_DERECE = 5;
+    /**
+     * Atış noktasına gidişin hata payı (mm, derece). Otonomdaki 10 mm / 1 derece yerine: varınca
+     * açıyı zaten nişan düzeltiyor, 25 mm konum farkı atış mesafesinde ~%2 (RPM toleransı içinde).
+     * Robot durup bunun 2 katı içinde kalırsa da varmış sayılır (HedefSurucu.noktayaGitGevsek).
+     */
+    private static final double ATIS_NOKTASI_TOLERANS_MM = 25;
+    private static final double ATIS_NOKTASI_TOLERANS_DERECE = 3;
+    /**
+     * Atış noktası testinde (sayfadan tıklanan nokta) varış hata payı. Tabloya robotun varınca
+     * ölçülen gerçek uzaklığı yazıldığı için tam isabet gerekmez; açıyı ateşte nişan düzeltir.
+     */
+    private static final double TEST_NOKTASI_TOLERANS_MM = 25;
+    private static final double TEST_NOKTASI_TOLERANS_DERECE = 2;
+    private boolean oncekiAtes = false;
+    private boolean atisaGidiyor = false;
+
+    /** Robotun bulunduğu yarıdaki atış noktası {x, y, aci}. */
+    private double[] atisNoktasi() {
+        ustYari = Saha.ustYarida(sase.getY(), ustYari);
+        return Saha.bolgedekiAtisNoktasi(sase.getX(), sase.getY(), hedefX, hedefY, ustYari, flowerAcik);
+    }
+
+    /** Ateşte gidilen son nokta (ekranda gösterilir). */
+    private double[] atisHedefi = {0, 0, 0};
+
+    /** Atış tuşunda dönülecek nokta (mm). Ayarlanmazsa nişan alınmaz. */
+    public void atisHedefiAyarla(double xMm, double yMm) {
+        hedefX = xMm;
+        hedefY = yMm;
+        hedefVar = true;
+    }
+
+    /** Pinpoint konumunu ittifakın başlangıç noktasına yazar. */
+    public void baslangicKonumunuYaz() {
+        sase.konumYaz(baslangicX, baslangicY, baslangicAci);
+    }
+
+    public void dongu(double dt, Girdi g) {
+        sase.guncelle();
+
+        if (g.aciSifirla) {
+            // Robot sürücüden uzağa bakarken basılır: açı = sürücü yönü.
+            sase.aciYaz(surucuYonu);
+            mesajYaz(String.format("Aci %.0f derece yapildi (robotun baktigi yon artik ileri)", surucuYonu));
+        }
+        if (g.konumSifirla) {
+            oto.iptal(sase, "IPTAL: konum sifirlandi");
+            baslangicKonumunuYaz();
+            mesajYaz(String.format("Konum baslangic noktasina sifirlandi (X %.0f, Y %.0f, aci %.0f)",
+                    baslangicX, baslangicY, baslangicAci));
+        }
+        if (g.sahaDegistir) {
+            // Back / Share: TAM MANUEL mod <-> normal (saha merkezli, otomatik nişan / gitme)
+            manuelMod = !manuelMod;
+            sahaMerkezli = !manuelMod;
+            if (manuelMod) {
+                oto.iptal(sase, "IPTAL: manuel moda gecildi");
+                atisaGidiyor = false;
+            }
+            mesajYaz(manuelMod
+                    ? String.format("TAM MANUEL: robot merkezli, sabit %.0f RPM, otomatik nisan / gitme YOK (Back/Share: geri don)", Atici.MANUEL_RPM)
+                    : "NORMAL: saha merkezli, otomatik nisan + atis noktasina gitme ACIK");
+        }
+        if (g.rpm1Degisim != 0) {
+            if (AtisNoktaTesti.testModu) {
+                AtisNoktaTesti.testRpmDegistir(g.rpm1Degisim);   // maç RPM'ine dokunma
+            } else {
+                PcKontrol.hedefRpm1Degistir(g.rpm1Degisim);
+            }
+        }
+        if (g.rpm2Degisim != 0) {
+            PcKontrol.hedefRpm2Degistir(g.rpm2Degisim);
+        }
+        if (g.flowerKaydir != 0) {
+            // D-pad sol / sağ: flower servosunu kaydırır (FlowerMek.kaydir)
+            double fark = Math.signum(g.flowerKaydir) * FlowerMek.KAYDIRMA_DERECE;
+            flower.kaydir(fark);
+            mesajYaz(flower.var()
+                    ? String.format("Flower aci %+.0f: acik %.0f, kapali %.0f derece (kaydedildi)",
+                            fark, PcKontrol.flowerAcik, PcKontrol.flowerKapali)
+                    : "Flower mek servosu yok");
+        }
+        if (g.rpmDegisim != 0) {
+            if (AtisNoktaTesti.testModu) {
+                AtisNoktaTesti.testRpmDegistir(g.rpmDegisim);
+            } else {
+                PcKontrol.hedefRpmDegistir(g.rpmDegisim);
+            }
+        }
+        if (g.intakeDegistir && atici != null) {
+            atici.intakeAcKapa();
+        }
+        if (g.flowerDegistir) {
+            flowerAcik = !flowerAcik;
+            flower.ayarla(flowerAcik);
+            mesajYaz(flower.var() ? "Flower mek " + (flowerAcik ? "ACILDI" : "KAPANDI")
+                    : "Flower mek servosu yok (konfigurasyonda 'flowerMek' var mi?)");
+        }
+
+        // ---------- Sayfadan otonom komutları ----------
+        if (g.sayfaKomutlari) {
+            String k = PcKontrol.odoKomutAl();
+            if (k != null) {
+                if (k.equals("git")) {
+                    oto.git(sase, PcKontrol.odoMesafeCm, PcKontrol.odoYon);
+                } else if (k.equals("don")) {
+                    oto.don(sase, PcKontrol.odoAciDerece);
+                } else if (k.equals("dur")) {
+                    oto.iptal(sase, "IPTAL: Dur'a basildi");
+                } else if (k.equals("sifirla")) {
+                    oto.iptal(sase, "IPTAL: konum sifirlandi");
+                    sase.konumYaz(0, 0, 0);
+                    mesajYaz("Konum sifirlandi (0, 0, 0)");
+                }
+            }
+        }
+
+        // ---------- Atış noktası testi (PC sayfasındaki saha kartı) ----------
+        // Sürücü çubuğa dokununca gidiş iptal olur (aşağıda, diğer otonom hareketler gibi).
+        double[] testHedefi = AtisNoktaTesti.gitIstegiAl();
+        if (testHedefi != null) {
+            testNoktasinaGit(testHedefi[0], testHedefi[1]);
+        }
+        if (AtisNoktaTesti.durIstegiAl()) {
+            oto.iptal(sase, "IPTAL: sayfadan durduruldu");
+        }
+
+        boolean surucuGirdisi = g.ileri != 0 || g.yan != 0 || g.donus != 0;
+
+        // ---------- Ateşe basınca atış noktasına git ----------
+        boolean atesBasildi = g.ates && !oncekiAtes;
+        oncekiAtes = g.ates;
+        if (ATISA_GIT && !manuelMod && !AtisNoktaTesti.testModu && atesBasildi && !g.ters && g.baglanti && hedefVar && atici != null
+                && sase.pinpointHazir() && !oto.aktif() && !surucuGirdisi) {
+            double[] n = atisNoktasi();
+            double uzaklik = Math.hypot(n[0] - sase.getX(), n[1] - sase.getY());
+            // Bölgedeyse (ya da çok yakınsa) gitmez; açıyı nişan düzeltir.
+            if (uzaklik > ATIS_NOKTASI_YAKIN_MM) {
+                atisHedefi = n;
+                oto.noktayaGitGevsek(sase, n[0], n[1], n[2],
+                        ATIS_NOKTASI_TOLERANS_MM, ATIS_NOKTASI_TOLERANS_DERECE);
+                atisaGidiyor = true;
+                mesajYaz(String.format("Atis bolgesine gidiliyor (%s): X %.0f  Y %.0f", ustYari ? "UST" : "ALT", n[0], n[1]));
+            } else {
+                mesajYaz("Atis bolgesinde: yerinden nisan alip atiyor");
+            }
+        }
+        if (atisaGidiyor) {
+            if (!g.ates || g.ters) {
+                oto.iptal(sase, "IPTAL: ates birakildi");
+            }
+            if (!oto.aktif()) {
+                atisaGidiyor = false;
+            }
+        }
+
+        // ---------- Nişan: ateşte robot hedefe döner ----------
+        nisanAktif = !manuelMod && g.ates && !g.ters && g.baglanti && hedefVar && atici != null
+                && sase.pinpointHazir() && !oto.aktif();
+        double nisanDonus = 0;
+        if (nisanAktif) {
+            double h = sase.aciRad();
+            HucreNisan.Nokta hn = nisanNoktasi();
+            nisanHedefAci = Math.atan2(hn.y - sase.getY(), hn.x - sase.getX())
+                    + Math.toRadians(ATIS_YONU_DERECE);
+            double hata = nisanHedefAci - h;
+            while (hata > Math.PI) hata -= 2 * Math.PI;
+            while (hata < -Math.PI) hata += 2 * Math.PI;
+            nisanHatasi = Math.toDegrees(hata);
+            double vh = sase.pinpoint.getHeadingVelocity(
+                    org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit.DEGREES);
+            if (!oncekiNisanAktif) {
+                nisanPid.sifirla();
+            }
+            double w = nisanPid.hesapla(nisanHatasi, vh, dt, PcKontrol.nisanTolerans, PcKontrol.odoMaxHiz);
+            nisanDonus = -w;   // surRobot: dönüş saat yönünde (+); açı sola (+)
+            nisanHazir = Math.abs(nisanHatasi) <= PcKontrol.nisanTolerans
+                    && Math.abs(vh) < NISAN_DURMUS_DERECE_SN;
+        } else if (g.ates && oto.aktif()) {
+            // Atış noktasına (ya da sayfadan bir hedefe) giderken feeder başlamasın.
+            nisanHazir = false;
+        } else {
+            // Hedef yoksa ya da Pinpoint hazır değilse nişan beklenmez.
+            nisanHazir = true;
+        }
+        oncekiNisanAktif = nisanAktif;
+
+        // ---------- Sigorta koruması ----------
+        // Bütün sürüş komutları (elle, nişan, atış noktasına gitme, aktif fren) Sase'de bu
+        // oranla çarpılır. Akım ölçülemiyorsa (AkimKaydi kapalı) ortalama 0 kalır, kısma olmaz.
+        double akim = sase.akim.sonToplamAkim();
+        if (!Double.isNaN(akim)) {
+            ortalamaAkim += (akim - ortalamaAkim) * Math.min(1.0, dt / SIGORTA_SUZGEC_SN);
+        }
+        sase.surusOrani = Math.max(EN_AZ_SURUS_ORANI,
+                Math.min(1.0, 1.0 - (ortalamaAkim - SIGORTA_KORUMA_A) * SIGORTA_KAZANC));
+
+        // ---------- Şase ----------
+        if (!g.baglanti) {
+            oto.iptal(sase, "IPTAL: baglanti koptu");
+            ileri = yan = donus = 0;
+            sase.dur();
+        } else if (oto.aktif()) {
+            if (surucuGirdisi) {
+                oto.iptal(sase, "IPTAL: surucu mudahale etti");
+            } else {
+                oto.guncelle(sase, dt);
+            }
+            ileri = yan = donus = 0;
+        } else {
+            // ATIŞ KİLİDİ: ateş basılı ve nişan alınırken sürücü sol çubuğa dokunmuyorsa robot
+            // kilitlendiği noktada sert tutulur (itmeye direnir, kaydıysa geri gelir).
+            boolean kilitIste = nisanAktif && PcKontrol.kilitMaxGuc > 0 && g.ileri == 0 && g.yan == 0;
+            if (kilitIste && !kilitAktif) {
+                kilitX = sase.getX();
+                kilitY = sase.getY();
+            }
+            kilitAktif = kilitIste;
+            if (kilitAktif) {
+                ileri = yan = 0;
+                donus = nisanDonus;
+                kilitKayma = Math.hypot(kilitX - sase.getX(), kilitY - sase.getY());
+                sase.konumuTut(kilitX, kilitY, nisanDonus);
+            } else {
+                kilitKayma = 0;
+                ileri = yaklas(ileri, g.ileri, dt, PcKontrol.teleIvme);
+                yan = yaklas(yan, g.yan, dt, PcKontrol.teleIvme);
+                // Nişan alırken dönüşü robot yönetir; sürücü yine ileri/yana gidebilir.
+                // Sürücünün dönüşü ayrı, daha yavaş kalkar (PcKontrol.teleDonusIvme).
+                donus = nisanAktif ? nisanDonus : yaklas(donus, g.donus, dt, PcKontrol.teleDonusIvme);
+                if (sahaMerkezli && sase.pinpointHazir()) {
+                    sase.surSaha(ileri, yan, donus, Math.toRadians(surucuYonu));
+                } else {
+                    sase.surRobot(ileri, yan, donus);
+                }
+            }
+        }
+
+        // ---------- Mekanizmalar ----------
+        double mesafe = Double.NaN;
+        HucreNisan.Nokta canliNisan = null;
+        if (hedefVar && sase.pinpointHazir()) {
+            double[] giris = hedefGirisi();
+            mesafe = Math.hypot(giris[0] - sase.getX(), giris[1] - sase.getY());
+            canliNisan = nisanNoktasi();
+        }
+        AtisNoktaTesti.nisanYayinla(canliNisan);
+        if (atici != null) {
+            atici.canliMesafeAyarla(mesafe);
+            atici.manuelAyarla(manuelMod);
+            atici.flowerAcik(flowerAcik);
+            // İtilirken: robot ölçülen atış bölgesinde kaldıkça ve nişan tuttukça atış sürer
+            // (RPM canlı mesafeye göre); bölgeden çıktıysa ya da nişan bozulduysa feeder bekler.
+            atisBolgesinde = !hedefVar || !sase.pinpointHazir()
+                    || Saha.atisBolgesinde(sase.getX(), sase.getY(), hedefX, hedefY, ustYari);
+            atici.beslemeBeklet = kilitAktif && (!atisBolgesinde
+                    || Math.abs(nisanHatasi) > 2 * PcKontrol.nisanTolerans);
+            atici.guncelle(dt, g.shooter, g.ates, g.ters, g.baglanti, nisanHazir, g.feederManuel);
+        }
+        AtisNoktaTesti.yayinla(sase.getX(), sase.getY(), sase.aciDerece(), sase.pinpointHazir(), hedefVar,
+                hedefX < 0, mesafe, oto.aktif(), oto.aktif() ? oto.durumSatiri(sase) : oto.sonuc(),
+                atici == null ? Double.NaN : atici.rpm1(), atici == null ? Double.NaN : atici.hedef1());
+    }
+
+    /** Sayfada tıklanan test noktasına git: hücre girişine dönük, yol hive'dan geçmiyorsa. */
+    private void testNoktasinaGit(double x, double y) {
+        if (!hedefVar) {
+            AtisNoktaTesti.mesajYaz("Gidilemez: hedef (hive) yok; Red ya da Blue TeleOp'u calistir");
+            return;
+        }
+        if (!sase.pinpointHazir()) {
+            AtisNoktaTesti.mesajYaz("Gidilemez: Pinpoint hazir degil");
+            return;
+        }
+        String engel = AtisNoktaTesti.engel(sase.getX(), sase.getY(), x, y);
+        if (engel != null) {
+            AtisNoktaTesti.mesajYaz("Gidilemez: " + engel);
+            return;
+        }
+        double[] giris = Saha.hucreGirisi(hedefX, hedefY, y >= 0);   // RPM mesafesi
+        HucreNisan.Nokta hn = HucreNisan.hesapla(x, y, hedefX, hedefY, y >= 0);
+        double aci = Math.toDegrees(Math.atan2(hn.y - y, hn.x - x)) + ATIS_YONU_DERECE;
+        atisaGidiyor = false;
+        oto.noktayaGitGevsek(sase, x, y, aci, TEST_NOKTASI_TOLERANS_MM, TEST_NOKTASI_TOLERANS_DERECE);
+        AtisNoktaTesti.testeBasla(x, y, Math.hypot(giris[0] - x, giris[1] - y));
+        mesajYaz(String.format("Test noktasina gidiliyor: X %.0f  Y %.0f", x, y));
+    }
+
+    public String durumMetni(String baslik) {
+        boolean saha = sahaMerkezli && sase.pinpointHazir();
+        StringBuilder sb = new StringBuilder();
+        sb.append(baslik).append('\n');
+        sb.append(manuelMod
+                ? String.format("Surus    : *** TAM MANUEL *** ROBOT merkezli, sabit %.0f RPM, otomatik nisan / gitme YOK (Back/Share: normale don)\n",
+                        Atici.MANUEL_RPM)
+                : String.format("Surus    : %s merkezli%s\n", saha ? "SAHA" : "ROBOT",
+                        sahaMerkezli && !saha ? " (Pinpoint hazir degil)" : ""));
+        sb.append(String.format("Konum    : X %.0f mm   Y %.0f mm   Aci %.1f derece   (Pinpoint %s)\n",
+                sase.getX(), sase.getY(), sase.aciDerece(), sase.pinpoint.getDeviceStatus()));
+        sb.append(oto.durumSatiri(sase)).append('\n');
+        if (hedefVar) {
+            double[] giris = hedefGirisi();
+            String hucre = ustYari ? "UST hucre" : "ALT hucre";
+            if (atisaGidiyor) {
+                double[] n = atisHedefi;
+                sb.append(String.format("Nisan    : %s ATIS BOLGESINE GIDIYOR (%.0f, %.0f)  -> tusu birak / cubuga dokun: iptal\n",
+                        ustYari ? "UST" : "ALT", n[0], n[1]));
+            } else if (nisanAktif) {
+                HucreNisan.Nokta hn = nisanNoktasi();
+                sb.append(String.format("Nisan    : %s agzi (%.0f, %.0f) yonu %.1f derece, hata %+.1f  -> %s\n",
+                        hucre, hn.x, hn.y, Math.toDegrees(nisanHedefAci), nisanHatasi,
+                        nisanHazir ? "HAZIR" : "DONUYOR"));
+                sb.append("           ").append(HucreNisan.ozet(hn)).append('\n');
+                sb.append(kilitAktif
+                        ? String.format("Kilit    : AKTIF (%.0f, %.0f), itilme %.0f mm, %s%s\n", kilitX, kilitY, kilitKayma,
+                                atisBolgesinde ? "BOLGEDE" : "BOLGE DISINDA",
+                                atici != null && atici.beslemeBeklet ? "  -> FEEDER BEKLIYOR" : "")
+                        : "Kilit    : yok (sol cubuga dokunuluyor ya da kilit kapali)\n");
+            } else {
+                double uzaklik = Math.hypot(giris[0] - sase.getX(), giris[1] - sase.getY());
+                if (sase.pinpointHazir()) {
+                    HucreNisan.Nokta hn = nisanNoktasi();
+                    sb.append(String.format("Nisan    : %s agzi (%.0f, %.0f), RPM mesafesi %.0f mm\n",
+                            hucre, hn.x, hn.y, uzaklik));
+                    sb.append("           ").append(HucreNisan.ozet(hn)).append('\n');
+                } else {
+                    sb.append(String.format("Nisan    : %s, uzaklik %.0f mm  (Pinpoint hazir degil: nisansiz atar)\n",
+                            hucre, uzaklik));
+                }
+            }
+        }
+        sb.append('\n');
+        if (atici != null) {
+            sb.append(atici.durumMetni());
+        } else {
+            sb.append("SHOOTER / INTAKE / FEEDER YOK: ").append(aticiHatasi)
+                    .append("\nExpansion Hub bagli ve acik mi, konfigurasyon kurulu mu kontrol et.\n");
+        }
+        sb.append(flower.durumMetni()).append('\n');
+        sb.append(String.format("Sigorta  : %.0f sn ortalama akim %.1f A (koruma %.0f A ustunde)  ->  surus %s\n",
+                SIGORTA_SUZGEC_SN, ortalamaAkim, SIGORTA_KORUMA_A,
+                sase.surusOrani < 0.999 ? String.format("%%%.0f'a KISILDI", sase.surusOrani * 100) : "tam guc"));
+        sb.append(sase.akim.durumSatiri()).append('\n');
+        sb.append(AtisNoktaTesti.durumSatiri()).append('\n');
+        sb.append('\n').append(oto.sonuc());
+        if (mesaj.length() > 0 && System.currentTimeMillis() - mesajZamani < 4000) {
+            sb.append("\n>> ").append(mesaj);
+        }
+        return sb.toString();
+    }
+
+    public void dur() {
+        sase.dur();
+        if (atici != null) {
+            atici.dur();
+        }
+    }
+
+    private void mesajYaz(String m) {
+        mesaj = m;
+        mesajZamani = System.currentTimeMillis();
+    }
+
+    /** Hedefe doğru sınırlı hızla yaklaş: hızlanırken yumuşak, yavaşlarken sert. */
+    private static double yaklas(double simdi, double hedef, double dt) {
+        return yaklas(simdi, hedef, dt, HIZLANMA);
+    }
+
+    private static double yaklas(double simdi, double hedef, double dt, double hizlanma) {
+        boolean hizlaniyor = Math.abs(hedef) > Math.abs(simdi) && Math.signum(hedef) * Math.signum(simdi) >= 0;
+        double adim = (hizlaniyor ? hizlanma : YAVASLAMA) * dt;
+        double fark = hedef - simdi;
+        if (Math.abs(fark) <= adim) {
+            return hedef;
+        }
+        return simdi + Math.signum(fark) * adim;
+    }
+}

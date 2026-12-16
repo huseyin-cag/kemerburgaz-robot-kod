@@ -1,0 +1,397 @@
+package org.firstinspires.ftc.teamcode;
+
+import com.qualcomm.robotcore.eventloop.opmode.OpMode;
+import com.qualcomm.robotcore.util.ElapsedTime;
+
+/**
+ * Red / Blue TeleOp'larin ortak temeli (tek gamepad). SAHA MERKEZLI baslar ("ileri" = surucuden
+ * uzaga); START aninda konum ittifakin baslangic noktasina (son 3 dk icinde otonom calistiysa
+ * otonomun bittigi yere) yazilir ve tuttugu dogrulanir. Kullanilan siniflar:
+ * RedTeleOp ve BlueTeleOp. Atis tusunda robot ittifakin hive merkezine doner.
+ * Gamepad iki yerden okunabilir:
+ *   1) Driver Station'a takılı gamepad (gamepad1)  -> maçta bu
+ *   2) Bilgisayara takılı gamepad: sayfa (http://192.168.43.1:8091) açıkken tarayıcı okur
+ *      ve robota yollar. Sayfa açık ve kol bağlıysa bu kullanılır.
+ *
+ *   Xbox kolu         PS kolu          İşlev
+ *   Sol çubuk         Sol çubuk        hareket (ileri/geri/yana)
+ *   Sağ çubuk (X)     Sağ çubuk (X)    dönüş
+ *   RB                R1               shooter AÇ / KAPA (açıkken iki shooter hedef RPM'de döner)
+ *   LT (basılı)       L2               ATEŞ (shooter açıksa): robot bulunduğu yarıdaki atış noktasına
+ *                                      gider (hive karşısındaki duvar, arkası duvardan 5 cm), hive'a
+ *                                      döner, ikisi de hızdayken feeder başlar, bırakınca durur.
+ *                                      Feeder her topta hızı bekler: volan yavaşlayınca durur,
+ *                                      hız toparlanınca sonraki topu verir.
+ *                                      Yolda çubuğa dokunursan gitme iptal olur, yerinden nişan alır.
+ *   LB                L1               intake aç / kapa
+ *   Y / A             Üçgen / Çarpı    SADECE atış noktası test modunda: test RPM'i +50 / -50.
+ *                                      Maçta shooter hedef RPM'i gamepad'den DEĞİŞMEZ (2026-12-05).
+ *   D-pad sağ / sol   D-pad sağ / sol  flower servosunu +5 / -5 derece kaydır (takılıp kayınca
+ *                                      sıfırlama; kaydedilir)
+ *   RT (basılı)       R2               shooter + feeder + intake ters (sıkışan topu çıkarır)
+ *   X (basılı)        Kare             feeder elle çalışır (shooter hızına bakmaz)
+ *   B                 Daire            flower mek aç / kapa (servo "flowerMek")
+ *   D-pad yukarı      D-pad yukarı     açıyı sıfırla (robot sürücüden uzağa bakarken bas)
+ *   Back              Share            TAM MANUEL mod aç / kapa: robot merkezli sürüş, 1. shooter
+ *                                      sabit 2900 RPM (Atici.MANUEL_RPM), ateşte otomatik nişan ve
+ *                                      atış noktasına gitme YOK. Tekrar basınca normale (saha merkezli) döner.
+ *   D-pad aşağı       D-pad aşağı      konumu başlangıç noktasına sıfırla (robot oradayken)
+ *
+ * Start/Options basılıyken A (çarpı) ve B (daire) yok sayılır: Driver Station kolu
+ * Start+A / Start+B ile eşlerken robot tepki vermesin.
+ */
+public abstract class GamepadTeleOp extends OpMode {
+
+    private final String ittifak;
+    private final double baslangicX, baslangicY, baslangicAci, surucuYonu, hedefX, hedefY;
+
+    /**
+     * @param ittifak        "RED" / "BLUE" (ekranda görünür)
+     * @param baslangicX/Y   başlangıç noktası (mm, Saha koordinatları)
+     * @param baslangicAci   başlangıçta robotun açısı (derece)
+     * @param surucuYonu     sürücünün sahaya baktığı yön (derece): saha merkezli "ileri"
+     * @param hedefX/Y       atışta dönülecek hive merkezi (mm)
+     */
+    protected GamepadTeleOp(String ittifak, double baslangicX, double baslangicY, double baslangicAci,
+                            double surucuYonu, double hedefX, double hedefY) {
+        this.ittifak = ittifak;
+        this.baslangicX = baslangicX;
+        this.baslangicY = baslangicY;
+        this.baslangicAci = baslangicAci;
+        this.surucuYonu = surucuYonu;
+        this.hedefX = hedefX;
+        this.hedefY = hedefY;
+    }
+
+    private static final double NORMAL_HIZ = 1.0;
+    /**
+     * Çubuk ölü bölgesi. Bu kol Driver Station'da dokunulmadan 0.15-0.30 okuyor (stick drift);
+     * bu değerin altı yok sayılır. Kol değişirse/düzelirse düşürülebilir.
+     */
+    private static final double OLU_BOLGE = 0.35;
+    private static final double TETIK_ESIGI = 0.3;
+    private static final double RPM_ADIMI = 50;
+    /** Bilgisayar gamepad'i bu kadar süredir veri yollamıyorsa Driver Station gamepad'ine geç. */
+    private static final long PC_BIRAKMA_MS = 3000;
+
+    private static final String YARDIM = ""
+            + "TUSLAR (Xbox / PS)\n"
+            + "  Sol cubuk: hareket   Sag cubuk: donus\n"
+            + "  RB/R1: shooter ac/kapa   LT/L2: ates (shooter aciksa)   LB/L1: intake\n"
+            + "  D-pad sag / sol: flower servosunu +5 / -5 derece kaydir (sifirlama)\n"
+            + "  (shooter RPM'i gamepad'den degismez; Y/A sadece atis noktasi test modunda)\n"
+            + "  RT/R2: ters (basili)   X/Kare: feeder (basili)   B/Daire: flower mek ac/kapa\n"
+            + "  D-pad yukari: aciyi sifirla (robot surucuden uzaga bakarken)\n"
+            + "  D-pad asagi: konumu baslangic noktasina sifirla (robot oradayken)\n"
+            + "  LT/L2: robot yarisindaki atis noktasina gider (duvardan 5 cm), hive'a doner, sonra atar\n"
+            + "         (yolda cubuga dokunursan gitmez, yerinden atar; tusu birakinca durur)\n"
+            + "  Back/Share: TAM MANUEL ac/kapa (robot merkezli, sabit 2900 RPM, otomatik nisan/gitme yok)\n"
+            + "  (Start/Options basiliyken A ve B calismaz: kol esleme icin)\n";
+
+    private RobotCekirdek robot;
+    private BioKamera kamera;
+    private boolean konumOk, llBasili, llOto;
+    private final ElapsedTime sayac = new ElapsedTime();
+    private final ElapsedTime kolVeriSayac = new ElapsedTime();
+
+    // ---------- Maç sonu uyarısı ----------
+    /** TeleOp (sürücü kontrolü) süresi (sn). */
+    private static final double TELEOP_SURESI_SN = 120;
+    /** Sona bu kadar kala kol titrer (sn). */
+    private static final double SON_UYARI_SN = 10;
+    private final ElapsedTime macSayac = new ElapsedTime();
+    private boolean sonUyariVerildi = false;
+    private long sonKolZamani = -1;
+
+    private String kaynak = "";
+    /**
+     * Güvenlik: START'tan sonra çubuklar bir kez ortada (0) görülene kadar şase sürülmez.
+     * Kol verisi donuk/yanlış gelse bile robot başlar başlamaz kendi kendine gidemez.
+     */
+    private boolean cubuklarOrtalandi = false;
+    /** R1 / RB ile açılıp kapanan shooter. */
+    private boolean shooterAcik = false;
+    private static final double ORTA_ESIGI = OLU_BOLGE;
+    /** Maç kaydı; START'ta başlar, STOP'ta özet yazılır (MacKaydi). */
+    private MacKaydi kayit;
+
+    /** START'ta Pinpoint'e yazılan konum; tuttuğu doğrulanınca null olur. */
+    private double[] hedefKonum;
+    private String konumKaynagi = "", konumDurumu = "", initMesaji = "";
+    private final ElapsedTime konumSayac = new ElapsedTime(), konumYazmaSayac = new ElapsedTime();
+    /** Bu süre içinde konum tutmazsa uyarı verilir (sn). */
+    private static final double KONUM_DOGRULAMA_SN = 2.0;
+
+    /**
+     * Pinpoint yazılan konumu her zaman hemen almıyor (meşgulken / kalibrasyon sürerken yazma
+     * kaybolabiliyor). START'tan sonra konum tutana kadar 0.15 sn'de bir yeniden yazar.
+     */
+    private void konumuDogrula() {
+        if (hedefKonum == null) {
+            return;
+        }
+        if (robot.sase.pinpointHazir()) {
+            double fark = Math.hypot(robot.sase.getX() - hedefKonum[0], robot.sase.getY() - hedefKonum[1]);
+            double aciFark = Math.abs(Math.IEEEremainder(robot.sase.aciDerece() - hedefKonum[2], 360));
+            if (fark < 30 && aciFark < 3) {
+                konumDurumu = String.format("Konum TAMAM (%s: X %.0f, Y %.0f, aci %.0f)",
+                        konumKaynagi, hedefKonum[0], hedefKonum[1], hedefKonum[2]);
+                konumOk = true;
+                hedefKonum = null;
+                return;
+            }
+        }
+        if (konumSayac.seconds() > KONUM_DOGRULAMA_SN) {
+            konumDurumu = "!!! KONUM YAZILAMADI (" + konumKaynagi + ", Pinpoint: "
+                    + robot.sase.pinpoint.getDeviceStatus() + "). Saha merkezli yon yanlis olabilir:"
+                    + " robot surucuden uzaga bakarken D-pad yukari ile aciyi sifirla !!!";
+            hedefKonum = null;
+            return;
+        }
+        if (konumYazmaSayac.seconds() > 0.15) {
+            robot.sase.konumYaz(hedefKonum[0], hedefKonum[1], hedefKonum[2]);
+            konumYazmaSayac.reset();
+        }
+    }
+
+    @Override
+    public void init() {
+        robot = new RobotCekirdek(hardwareMap);
+        kamera = new BioKamera(hardwareMap);
+        konumOk = llBasili = false;
+        llOto = true;
+        // Saha merkezli, normal modda başla (Back/Share ile tam manuel moda geçilir).
+        robot.sahaMerkezliYap(true);
+        robot.ittifakAyarla(baslangicX, baslangicY, baslangicAci, surucuYonu);
+        robot.atisHedefiAyarla(hedefX, hedefY);
+        double[] son = OtonomTemel.yakinZamandakiSonKonum();
+        if (son != null) {
+            // Az önce otonom çalıştı: Pinpoint zaten kalibre ve robotun yerini biliyor. SIFIRLAMA YOK
+            // (sıfırlama + kalibrasyon sürerken yazılan konum kaybolabiliyor ve robot (0,0,0)'dan
+            // başlıyordu: saha merkezli "ileri" otonomun bittiği açı kadar kayıyordu).
+            robot.sase.konumYaz(son[0], son[1], son[2]);
+        } else {
+            // Pinpoint'i sıfırla ve IMU'sunu kalibre et (robot INIT'te hareketsiz olmalı).
+            robot.sase.sifirlaVeKalibreEt();
+        }
+        PcKontrol.gpBasilanlariTemizle();
+        PcKontrol.pidAyarlariniGoster = true;
+        initMesaji = (son != null
+                ? String.format("%s TeleOp hazir. Az once otonom calisti: robotu KIPIRDATMA, START'ta otonomun"
+                        + " bittigi yerden (X %.0f, Y %.0f, aci %.0f) devam edilir.", ittifak, son[0], son[1], son[2])
+                : ittifak + " TeleOp hazir. Robotu baslangic noktasina koy, START'a bas.");
+    }
+
+    @Override
+    public void init_loop() {
+        robot.sase.guncelle();
+        String gp = PcKontrol.pcGamepadTaze() ? "bilgisayar gamepad'i BAGLI"
+                : "Driver Station gamepad'i kullanilacak";
+        telemetry.addLine(initMesaji);
+        telemetry.addData("Gamepad", gp);
+        telemetry.addData("Pinpoint", robot.sase.pinpoint.getDeviceStatus());
+        telemetry.addLine(YARDIM);
+        PcKontrol.durumYaz(ittifak + " TELEOP - INIT tamam, START bekleniyor.\n" + initMesaji + "\nGamepad: " + gp
+                + "\nPinpoint: " + robot.sase.pinpoint.getDeviceStatus() + "\n\n" + YARDIM);
+    }
+
+    @Override
+    public void start() {
+        PcKontrol.gpBasilanlariTemizle();
+        PcKontrol.odoKomutAl();   // sayfada kalmış eski Git/Dön komutunu sil
+        cubuklarOrtalandi = false;
+        shooterAcik = false;
+        // Flower servosu INIT'te güçsüz (mek yerçekimiyle açılıyor): başlar başlamaz kapalıda tut.
+        robot.flowerKapaliTut();
+        // Az önce otonom çalıştıysa robot otonomun bittiği yerde: oradan devam et.
+        // Yoksa robot başlangıç noktasında: Pinpoint konumunu oraya yaz.
+        double[] son = OtonomTemel.yakinZamandakiSonKonum();
+        if (son != null) {
+            hedefKonum = son;
+            konumKaynagi = "otonomun bittigi yer";
+            OtonomTemel.sonZaman = 0;   // bir sonraki TeleOp yine başlangıçtan başlasın
+        } else {
+            hedefKonum = new double[]{baslangicX, baslangicY, baslangicAci};
+            konumKaynagi = "baslangic noktasi";
+        }
+        robot.sase.konumYaz(hedefKonum[0], hedefKonum[1], hedefKonum[2]);
+        konumSayac.reset();
+        konumYazmaSayac.reset();
+        konumDurumu = "konum yaziliyor (" + konumKaynagi + ")";
+        sayac.reset();
+        macSayac.reset();
+        sonUyariVerildi = false;
+        kayit = MacKaydi.baslat(ittifak + "_TeleOp");
+    }
+
+    @Override
+    public void loop() {
+        double dt = Math.max(0.001, Math.min(sayac.seconds(), 0.1));
+        sayac.reset();
+
+        RobotCekirdek.Girdi g = new RobotCekirdek.Girdi();
+        long pcYas = PcKontrol.pcGamepadYasiMs();
+        String hamKol;
+
+        if (pcYas < PC_BIRAKMA_MS) {
+            // ---- Bilgisayara takılı gamepad (sayfa üzerinden) ----
+            kaynak = "BILGISAYAR";
+            g.baglanti = PcKontrol.pcGamepadTaze();   // sayfa koptuysa dur
+            double hiz = NORMAL_HIZ;
+            if (PcKontrol.gpBasildi(PcKontrol.GP_R1)) shooterAcik = !shooterAcik;
+            if (pcYas > 1000) shooterAcik = false;   // sayfa koptuysa shooter kapansın
+            g.ileri = sekil(-PcKontrol.gpLy) * hiz;
+            g.yan = sekil(PcKontrol.gpLx) * hiz;
+            g.donus = sekilDonus(PcKontrol.gpRx) * hiz * PcKontrol.teleDonusOrani;
+            g.shooter = shooterAcik && g.baglanti;
+            g.ates = PcKontrol.gpLt > TETIK_ESIGI && shooterAcik && g.baglanti;
+            boolean pcEsleme = PcKontrol.gpBasili(PcKontrol.GP_OPTIONS);
+            g.ters = PcKontrol.gpRt > TETIK_ESIGI;
+            g.feederManuel = PcKontrol.gpBasili(PcKontrol.GP_KARE);
+            g.intakeDegistir = PcKontrol.gpBasildi(PcKontrol.GP_L1);
+            g.flowerDegistir = PcKontrol.gpBasildi(PcKontrol.GP_DAIRE) && !pcEsleme;
+            boolean pcUcgen = PcKontrol.gpBasildi(PcKontrol.GP_UCGEN);
+            boolean pcCarpi = PcKontrol.gpBasildi(PcKontrol.GP_CARPI);
+            if (AtisNoktaTesti.testModu) {   // maçta shooter RPM'i gamepad'den değişmez
+                if (pcUcgen) g.rpm1Degisim += RPM_ADIMI;
+                if (pcCarpi && !pcEsleme) g.rpm1Degisim -= RPM_ADIMI;
+            }
+            if (PcKontrol.gpBasildi(PcKontrol.GP_SAG)) g.flowerKaydir += 1;
+            if (PcKontrol.gpBasildi(PcKontrol.GP_SOL)) g.flowerKaydir -= 1;
+            g.aciSifirla = PcKontrol.gpBasildi(PcKontrol.GP_YUKARI);
+            g.sahaDegistir = PcKontrol.gpBasildi(PcKontrol.GP_SHARE);
+            g.konumSifirla = PcKontrol.gpBasildi(PcKontrol.GP_ASAGI);
+            g.sayfaKomutlari = true;
+            hamKol = String.format("LX %+.2f  LY %+.2f  RX %+.2f  LT %.2f  RT %.2f  (son veri %d ms once)",
+                    PcKontrol.gpLx, PcKontrol.gpLy, PcKontrol.gpRx, PcKontrol.gpLt, PcKontrol.gpRt, pcYas);
+        } else {
+            // ---- Driver Station'a takılı gamepad (gamepad1) ----
+            kaynak = "DRIVER STATION";
+            double hiz = NORMAL_HIZ;
+            if (gamepad1.rightBumperWasPressed()) shooterAcik = !shooterAcik;
+            g.ileri = sekil(-gamepad1.left_stick_y) * hiz;
+            g.yan = sekil(gamepad1.left_stick_x) * hiz;
+            g.donus = sekilDonus(gamepad1.right_stick_x) * hiz * PcKontrol.teleDonusOrani;
+            g.shooter = shooterAcik;
+            g.ates = gamepad1.left_trigger > TETIK_ESIGI && shooterAcik;
+            // Driver Station kolu Start+A / Start+B ile eşler: Start basılıyken A/B yok sayılır.
+            boolean esleme = gamepad1.start || gamepad1.options;
+            g.ters = gamepad1.right_trigger > TETIK_ESIGI;
+            g.feederManuel = gamepad1.x || gamepad1.square;
+            // Xbox ve PS adları SDK'da ayrı izleniyor; ikisini birlikte okuyoruz.
+            g.intakeDegistir = gamepad1.leftBumperWasPressed();
+            boolean daire = gamepad1.bWasPressed() | gamepad1.circleWasPressed();
+            g.flowerDegistir = daire && !esleme;
+            boolean ucgen = gamepad1.yWasPressed() | gamepad1.triangleWasPressed();
+            boolean carpi = gamepad1.aWasPressed() | gamepad1.crossWasPressed();
+            if (AtisNoktaTesti.testModu) {   // maçta shooter RPM'i gamepad'den değişmez
+                if (ucgen) g.rpm1Degisim += RPM_ADIMI;
+                if (carpi && !esleme) g.rpm1Degisim -= RPM_ADIMI;
+            }
+            if (gamepad1.dpadRightWasPressed()) g.flowerKaydir += 1;
+            if (gamepad1.dpadLeftWasPressed()) g.flowerKaydir -= 1;
+            g.aciSifirla = gamepad1.dpadUpWasPressed();
+            g.sahaDegistir = gamepad1.backWasPressed() | gamepad1.shareWasPressed();
+            g.konumSifirla = gamepad1.dpadDownWasPressed();
+            g.baglanti = true;
+            g.sayfaKomutlari = false;
+
+            if (gamepad1.timestamp != sonKolZamani) {
+                sonKolZamani = gamepad1.timestamp;
+                kolVeriSayac.reset();
+            }
+            hamKol = String.format("LX %+.2f  LY %+.2f  RX %+.2f  LT %.2f  RT %.2f  (son veri %.0f ms once)",
+                    gamepad1.left_stick_x, gamepad1.left_stick_y, gamepad1.right_stick_x,
+                    gamepad1.left_trigger, gamepad1.right_trigger, kolVeriSayac.milliseconds());
+        }
+
+        // ---- Çubuk kilidi ----
+        double lx, ly, rx;
+        if (kaynak.equals("BILGISAYAR")) {
+            lx = PcKontrol.gpLx;
+            ly = PcKontrol.gpLy;
+            rx = PcKontrol.gpRx;
+        } else {
+            lx = gamepad1.left_stick_x;
+            ly = gamepad1.left_stick_y;
+            rx = gamepad1.right_stick_x;
+        }
+        if (!cubuklarOrtalandi && Math.abs(lx) < ORTA_ESIGI && Math.abs(ly) < ORTA_ESIGI
+                && Math.abs(rx) < ORTA_ESIGI) {
+            cubuklarOrtalandi = true;
+        }
+        if (!cubuklarOrtalandi) {
+            g.ileri = 0;
+            g.yan = 0;
+            g.donus = 0;
+        }
+
+        robot.dongu(dt, g);
+        konumuDogrula();
+        boolean tus = kaynak.equals("DRIVER STATION") && gamepad1.left_stick_button
+                && gamepad1.right_stick_button;
+        if (tus && !llBasili) llOto = !llOto;
+        llBasili = tus;
+        if (g.konumSifirla || g.aciSifirla) kamera.sifirla();
+        boolean olc = konumOk && !tus && !robot.oto.aktif() && !robot.manuelMod()
+                && !g.ates && !g.ters && !g.feederManuel && !g.konumSifirla
+                && !g.aciSifirla && !g.sahaDegistir && g.baglanti && cubuklarOrtalandi
+                && g.ileri == 0 && g.yan == 0 && g.donus == 0 && !AtisNoktaTesti.testModu;
+        kamera.adim(robot.sase, olc, llOto);
+        if (kayit != null) {
+            kayit.ornek(robot.sase, robot.atici, shooterAcik ? "shooter acik" : "");
+        }
+
+        // Son 10 saniye: kol(lar) 1.5 sn titrer (bir kez).
+        double kalan = TELEOP_SURESI_SN - macSayac.seconds();
+        if (!sonUyariVerildi && kalan <= SON_UYARI_SN) {
+            sonUyariVerildi = true;
+            gamepad1.rumble(1500);
+            gamepad2.rumble(1500);
+        }
+
+        String metin = robot.durumMetni(ittifak + " TELEOP   gamepad: " + kaynak
+                + String.format("   kalan %.0f sn%s", Math.max(0, kalan), kalan <= SON_UYARI_SN ? "  !!! SON 10 SN !!!" : "")
+                + (konumDurumu.isEmpty() ? "" : "\n" + konumDurumu)
+                + (kayit != null ? "\n" + kayit.durumSatiri() : "")
+                + (g.baglanti ? "" : "   BAGLANTI YOK (robot durdu)")
+                + "\nShooter  : " + (shooterAcik ? "ACIK (R1 ile kapat)" : "KAPALI (R1 ile ac; ates icin once ac)")
+                + (cubuklarOrtalandi ? "" : "\n!!! SURUS KILITLI: cubuklar ortada okunmuyor. Cubuklari birak;"
+                        + " kilit acilmiyorsa asagidaki 'Kol (ham)' degerlerine bak !!!"))
+                + "\n\nKol (ham): " + hamKol
+                + String.format("\nKomut    : ileri %+.2f  yan %+.2f  donus %+.2f", g.ileri, g.yan, g.donus)
+                + "\n\n" + YARDIM;
+        metin = "LL " + (llOto ? "OTO " : "IZLE ") + kamera.durum + " | " + kamera.son + "\n" + metin;
+        telemetry.addLine(metin);
+        PcKontrol.durumYaz(metin);
+    }
+
+    /** Ölü bölge + kare alma: çubuğun ortasında hassas, ucunda tam güç. */
+    /** Dönüş çubuğu: ölü bölge + PcKontrol.teleDonusEgri üssü (başı hassas, uçta tam). */
+    private static double sekilDonus(double v) {
+        double a = Math.abs(v);
+        if (a < OLU_BOLGE) {
+            return 0;
+        }
+        double o = Math.min(1.0, (a - OLU_BOLGE) / (1.0 - OLU_BOLGE));
+        return Math.signum(v) * Math.pow(o, PcKontrol.teleDonusEgri);
+    }
+
+    private static double sekil(double v) {
+        double a = Math.abs(v);
+        if (a < OLU_BOLGE) {
+            return 0;
+        }
+        // Ölü bölgenin üstünü 0..1'e yeniden ölçekle: hassasiyet kaybolmasın, uçta tam güç.
+        double o = Math.min(1.0, (a - OLU_BOLGE) / (1.0 - OLU_BOLGE));
+        return Math.signum(v) * o * o;
+    }
+
+    @Override
+    public void stop() {
+        if (robot != null) robot.dur();
+        if (kamera != null) kamera.kapat();
+        if (kayit != null) kayit.bitir();
+        PcKontrol.pidAyarlariniGoster = false;
+    }
+}
