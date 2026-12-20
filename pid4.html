@@ -1,0 +1,132 @@
+<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Okeanos · 4 top PID analizi</title>
+<style>
+*{box-sizing:border-box}body{background:#091621;color:#ecf4fb;font:15px/1.55 system-ui;margin:auto;padding:4vw;max-width:1330px}small,b{color:#60deca}small{letter-spacing:2px}h1{font-size:clamp(25px,4vw,44px);margin:4px 0 16px;letter-spacing:-1px}
+section{background:#102434;padding:20px;border-radius:14px;margin:16px 0}button,label.pick,select{font:inherit;background:#234258;color:white;border:0;padding:8px 13px;border-radius:7px;cursor:pointer}label.pick{background:#62e4cc;color:#06242c;font-weight:bold}p,span,th{color:#adc5d6}canvas{display:block;width:100%;height:350px;cursor:crosshair}table{width:100%;border-collapse:collapse;white-space:nowrap;font-variant-numeric:tabular-nums}th,td{padding:10px;text-align:right;border-bottom:1px solid #2b4556}th:first-child,td:first-child{text-align:left}#info{margin-left:14px}#read{font:14px monospace;min-height:25px;color:#ffcb76}button:hover{background:#346075}label{display:inline-block;margin:4px}#msg{color:#ffcc82}
+</style>
+<small>OKEANOS &nbsp; / &nbsp; FTC • SHOOTER</small>
+<h1>Kesintisiz atış analizi</h1>
+<label class="pick">PID4 CSV aç<input hidden id="file" type="file" accept=".csv"></label><span id="info">Dosya bu cihazda işlenir.</span>
+<p id="msg"></p>
+<section id="intro"><b>4 Top - Kesintisiz PID</b><p>START → RB / R1 ile 2900 RPM → hız sabitlenince X / Kare tuşunu dört top boyunca basılı tut. Bırakınca 3 saniye daha kayıt alınır. B / Daire erken bitirir.</p>Robottan kayıtları indirip mac_kayitlari içindeki PID4_…csv dosyasını aç.</section>
+<main hidden id="panel">
+<section>
+<select id="mode"><option>Volan · RPM</option><option>Güç komutları</option><option>PIDF bileşenleri</option><option>Döngü · ms</option></select>
+<label><input type="checkbox" id="zoom" checked> Atışa yakınlaş</label>
+<label><input type="checkbox" id="raw" checked> Ham RPM</label>
+<div id="legend"></div><canvas id="plot"></canvas><div id="read"></div>
+<span>Yeşil zemin besleme komutunu gösterir. RPM grafiğinde bir dibe tıklayarak işaret ekle, mevcut işarete tıklayarak kaldır.</span>
+</section>
+<section style="overflow:auto"><button id="auto">Dipleri yeniden bul</button> <button id="clear">İşaretleri temizle</button> <b id="count"></b>
+<table><thead><tr><th>Dip zamanı</th><th>Dip RPM</th><th>Hedef − dip</th><th>İlk dönüş</th><th>Yerleşme</th><th>Tepe RPM</th><th>Overshoot</th><th>Sonraki dip</th></tr></thead><tbody id="rows"></tbody></table>
+<p>Her satır bir RPM çukuru tahminidir. Top sayısını görüntüyle doğrula. Otomatik seçim besleme sırasında ve bırakıştan sonraki 200 ms içinde en az 70 RPM düşüş, ardından 35 RPM yükseliş arar.</p>
+<p>Ölçümler filtrelenmiş RPM üzerinden, dipten sonraki çukurun başlangıcına veya kayıt sonuna kadar hesaplanır. İlk dönüş hedefin ±50 RPM bandına ilk giriş, yerleşme ise bu bantta en az 100 ms kesintisiz kalınan ilk anın dipten uzaklığıdır. 50 ms üzerindeki örnek boşluğu süreyi keser. — gözlenemedi demektir.</p>
+<p>Overshoot = hedef üzerindeki en yüksek fark ve hedefe oranı. Kısa aralıklarda sonraki top toparlanmayı kesebilir. Ham RPM çizgisini de kontrol et. Güçler motora gönderilen komutlardır.</p></section></main>
+<script>
+const $=id=>document.getElementById(id),fmt=n=>n.toFixed(0),ms=n=>n==null?'—':fmt(n)+' ms';
+let data=[],marks=[],first,last,view;
+function parse(s){
+ const lines=s.trim().split(/\r?\n/),keys=lines.shift().trim().split(',');
+ if(keys.join()!= 'loop,t_ms,dt_ms,raw,rpm,target,p,i,d,f,power,feeder,intake,volt,limited'||lines.length<2)throw Error('Geçerli bir PID4 kaydı seç.');
+ let prev=-1;
+ return lines.map((line,i)=>{
+ const a=line.split(',');
+ if(a.length!==keys.length||a.some(x=>!x.trim()||!Number.isFinite(+x))||+a[0]!==i||+a[1]<=prev||+a[5]<=0)throw Error('Eksik veya bozuk kayıt. Satır '+(i+2));
+ prev=+a[1];return Object.fromEntries(keys.map((k,j)=>[k,+a[j]]))
+ })
+}
+function detect(d,start,end){
+ if(start<0)return [];
+ let peak=d[start].rpm,low=-1,res=[];
+ for(let j=start;j<d.length;j++){
+ const r=d[j].rpm;
+ if(low<0){
+ if(d[j].t_ms>d[end].t_ms+200)break;
+ peak=Math.max(peak,r);
+ if(peak-r>=70&&d[j].target-r>=70)low=j;
+ }else if(r<d[low].rpm)low=j;
+ else if(r-d[low].rpm>=35){res.push(low);peak=r;low=-1}
+ }
+ return res;
+}
+function metric(d,k,next){
+ let base=d[k],peak=k,entry=null,stable=null,run=null;
+ if(next!=null){
+ // Walk back from the next minimum to the last pre-shot plateau.
+ let edge=next;
+ while(edge>k+1 && d[edge-1].rpm>=d[edge].rpm-5 && d[edge].rpm<d[edge].target-50)edge--;
+ next=Math.min(next-1,edge);
+ }else next=d.length-1;
+ for(let j=k;j<=next;j++){
+ let a=d[j],t=a.t_ms-base.t_ms;
+ if(a.rpm>d[peak].rpm)peak=j;
+ if(a.dt_ms>50)run=null;
+ if(Math.abs(a.rpm-a.target)<=50){
+ if(entry==null)entry=t;
+ if(run==null)run=t;
+ if(stable==null&&t-run>=100)stable=run;
+ }else run=null;
+ }
+ return {entry,stable,peak:d[peak].rpm,over:Math.max(0,d[peak].rpm-base.target)}
+}
+function refresh(){
+ $('count').textContent=marks.length+' dip / 4 beklenen';
+ $('rows').innerHTML=marks.map((k,i)=>{
+ const a=data[k],n=marks[i+1],m=metric(data,k,n);
+ return '<tr>'+['#'+(i+1)+' · '+(a.t_ms/1000).toFixed(3)+' s',fmt(a.rpm),fmt(a.target-a.rpm),ms(m.entry),ms(m.stable),fmt(m.peak),fmt(m.over)+' RPM · %'+(100*m.over/a.target).toFixed(2),ms(n==null?null:data[n].t_ms-a.t_ms)].map(x=>'<td>'+x+'</td>').join('')+'</tr>'
+ }).join('');
+ draw()
+}
+function draw(){
+ if(!data.length)return;
+ const c=$('plot'),g=c.getContext('2d'),W=c.clientWidth,H=c.clientHeight,q=devicePixelRatio||1;
+ c.width=W*q;c.height=H*q;g.scale(q,q);
+ const mode=$('mode').selectedIndex,zoom=$('zoom').checked&&first>=0;
+ const keys=[[$('raw').checked?'raw':null,'target','rpm'],['power','feeder','intake'],['p','i','d','f'],['dt_ms']][mode].filter(Boolean);
+ const color={raw:'#829db8',target:'#ffc276',rpm:'#5ce5d0',power:'#5ce5d0',feeder:'#ffbc6a',intake:'#bda0ff',p:'#5ce5d0',i:'#ffbc6a',d:'#bda0ff',f:'#ff8591',dt_ms:'#5ce5d0'};
+ $('legend').innerHTML=keys.map(k=>'<label style="color:'+color[k]+'">━ '+k+'</label>').join(' ');
+ const L=zoom?Math.max(0,data[first].t_ms-350):0,R=zoom?Math.min(data.at(-1).t_ms,data[last].t_ms+1200):data.at(-1).t_ms;
+ const a=data.filter(o=>o.t_ms>=L&&o.t_ms<=R);
+ let lo=Infinity,hi=-Infinity;
+ for(let o of a)for(let k of keys){lo=Math.min(lo,o[k]);hi=Math.max(hi,o[k])}
+ let pad=Math.max(mode===0?60:.01,(hi-lo)*.1);lo-=pad;hi+=pad;
+ const x=t=>58+(W-75)*(t-L)/(R-L),y=r=>H-34-(H-60)*(r-lo)/(hi-lo);
+ view={L,R,W,a};
+ g.font='12px system-ui';g.fillStyle='#1b3840';
+ if(first>=0)g.fillRect(x(Math.max(L,data[first].t_ms)),26,x(data[Math.min(last+1,data.length-1)].t_ms)-x(Math.max(L,data[first].t_ms)),H-60);
+ for(let i=0;i<=5;i++){
+ let r=lo+(hi-lo)*i/5,t=L+(R-L)*i/5;
+ g.strokeStyle='#365061';g.beginPath();g.moveTo(58,y(r));g.lineTo(W-17,y(r));g.stroke();
+ g.fillStyle='#bbd1de';g.textAlign='right';g.fillText(r.toFixed(mode===0?0:2),52,y(r)+4);g.textAlign='center';g.fillText((t/1000).toFixed(2)+'s',x(t)-5,H-10)
+ }
+ for(let k of keys){g.strokeStyle=color[k];g.lineWidth=k==='rpm'?2:1;g.beginPath();for(let o of a)g.lineTo(x(o.t_ms),y(o[k]));g.stroke()}
+ if(!mode)marks.forEach((k,i)=>{let o=data[k];if(o.t_ms<L||o.t_ms>R)return;g.fillStyle='#ff947d';g.beginPath();g.arc(x(o.t_ms),y(o.rpm),5,0,7);g.fill();g.fillText(i+1,x(o.t_ms),y(o.rpm)+18)})
+}
+function nearest(e){
+ const {L,R,W,a}=view,t=L+(e.offsetX-58)*(R-L)/(W-75);
+ return a.reduce((p,o)=>Math.abs(o.t_ms-t)<Math.abs(p.t_ms-t)?o:p)
+}
+$('plot').onmousemove=e=>{let a=nearest(e);$('read').textContent=(a.t_ms/1000).toFixed(3)+' s · RPM '+fmt(a.rpm)+' / ham '+fmt(a.raw)+' · dt '+a.dt_ms.toFixed(2)+' ms · '+a.volt.toFixed(2)+' V · güç '+a.power.toFixed(3)+' · feeder '+a.feeder+(a.limited?' · akım sınırı':'')};
+$('plot').onclick=e=>{
+ if($('mode').selectedIndex)return;
+ const t=nearest(e).t_ms,hit=marks.findIndex(k=>Math.abs(data[k].t_ms-t)<Math.min(50,12*(view.R-view.L)/(view.W-75)));
+ if(hit>=0)marks.splice(hit,1);
+ else {const k=view.a.filter(o=>Math.abs(o.t_ms-t)<=35).reduce((p,o)=>o.rpm<p.rpm?o:p).loop;if(!marks.includes(k))marks.push(k);marks.sort((a,b)=>a-b)}
+ refresh()
+};
+$('auto').onclick=()=>{marks=detect(data,first,last);refresh()};
+$('clear').onclick=()=>{marks=[];refresh()};
+for(const k of ['zoom','raw','mode'])$(k).onchange=draw;
+window.onresize=draw;
+$('file').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;
+ try{
+ data=parse(await f.text());first=data.findIndex(o=>o.feeder>0);last=data.length-1;
+ while(last>=0&&!data[last].feeder)last--;
+ const max=data.reduce((m,o)=>Math.max(m,o.dt_ms),0);
+ $('info').textContent=f.name+' · '+data.length+' döngü · ort. '+(data.at(-1).t_ms/(data.length-1)).toFixed(2)+' ms · maks. '+max.toFixed(1)+' ms';
+ $('msg').textContent=[first<0?'Besleme yok.':last===data.length-1?'Kayıt besleme sırasında bitti.':'',max>50?'50 ms üzerinde örnek aralığı var.':''].join(' ');
+ $('intro').hidden=true;$('panel').hidden=false;$('read').textContent='';$('auto').click()
+ }catch(err){data=[];$('msg').textContent=err.message;$('panel').hidden=true;$('intro').hidden=false;$('info').textContent=''}
+}
+</script></html>

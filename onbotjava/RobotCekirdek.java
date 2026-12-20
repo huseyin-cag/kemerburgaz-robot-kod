@@ -20,6 +20,8 @@ public class RobotCekirdek {
         public boolean intakeDegistir, sahaDegistir, aciSifirla;
         /** Onaylanan Limelight saha pozu (X mm, Y mm, açı derece). */
         public double[] kameraKonumu;
+        public boolean llHazir;
+        public double llHata = Double.NaN;
         /** Flower mek aç / kapa (bir kez basıldı). */
         public boolean flowerDegistir;
         /** İki shooter birlikte / sadece 1. shooter (port 1) / sadece 2. shooter (port 0). */
@@ -66,6 +68,7 @@ public class RobotCekirdek {
      * ateşte otomatik nişan ve atış noktasına gitme YOK. Her TeleOp normal modda başlar.
      */
     private boolean manuelMod = false;
+    private boolean llVar;
     private static final double BEKLEME_TUTMA_MAX_GUC = 0.35;
     private final DonusPid beklemePid = new DonusPid();
     private boolean beklemeKilidiHazir, beklemeKilidiAktif;
@@ -301,6 +304,9 @@ public class RobotCekirdek {
         // ---------- Ateşe basınca atış noktasına git ----------
         boolean atesBasildi = g.ates && !oncekiAtes;
         oncekiAtes = g.ates;
+        boolean goruyor = Double.isFinite(g.llHata);
+        if (goruyor != llVar) oncekiNisanAktif = false;
+        llVar = goruyor;
         if (ATISA_GIT && !manuelMod && !AtisNoktaTesti.testModu && atesBasildi && !g.ters && g.baglanti && hedefVar && atici != null
                 && sase.pinpointHazir() && !oto.aktif() && !surucuGirdisi) {
             double[] n = atisNoktasi();
@@ -334,25 +340,25 @@ public class RobotCekirdek {
             HucreNisan.Nokta hn = nisanNoktasi();
             nisanHedefAci = Math.atan2(hn.y - sase.getY(), hn.x - sase.getX())
                     + Math.toRadians(ATIS_YONU_DERECE);
-            double hata = nisanHedefAci - h;
-            while (hata > Math.PI) hata -= 2 * Math.PI;
-            while (hata < -Math.PI) hata += 2 * Math.PI;
-            nisanHatasi = Math.toDegrees(hata);
+            double odoHata = Math.IEEEremainder(Math.toDegrees(nisanHedefAci - h), 360);
+            nisanHatasi = llVar ? 0.35 * odoHata + 0.65 * g.llHata : odoHata;
             double vh = sase.pinpoint.getHeadingVelocity(
                     org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit.DEGREES);
             if (!oncekiNisanAktif) {
                 nisanPid.sifirla();
             }
-            double w = nisanPid.hesapla(nisanHatasi, vh, dt, PcKontrol.nisanTolerans, PcKontrol.odoMaxHiz);
+            double w = nisanPid.hesapla(nisanHatasi, vh, dt, PcKontrol.nisanTolerans,
+                    PcKontrol.odoMaxHiz);
             nisanDonus = -w;   // surRobot: dönüş saat yönünde (+); açı sola (+)
             nisanHazir = Math.abs(nisanHatasi) <= PcKontrol.nisanTolerans
+                    && (!llVar || g.llHazir)
                     && Math.abs(vh) < NISAN_DURMUS_DERECE_SN;
         } else if (g.ates && oto.aktif()) {
             // Atış noktasına (ya da sayfadan bir hedefe) giderken feeder başlamasın.
             nisanHazir = false;
         } else {
-            // Hedef yoksa ya da Pinpoint hazır değilse nişan beklenmez.
-            nisanHazir = true;
+            // Tam manuel modda sürücü nişan alır. Otomatik atış geçerli poz ister.
+            nisanHazir = manuelMod || !g.ates;
         }
         oncekiNisanAktif = nisanAktif;
 
@@ -538,7 +544,7 @@ public class RobotCekirdek {
                             hucre, hn.x, hn.y, uzaklik));
                     sb.append("           ").append(HucreNisan.ozet(hn)).append('\n');
                 } else {
-                    sb.append(String.format("Nisan    : %s, uzaklik %.0f mm  (Pinpoint hazir degil: nisansiz atar)\n",
+                    sb.append(String.format("Nisan    : %s, uzaklik %.0f mm  (Pinpoint hazir degil: otomatik besleme bekler)\n",
                             hucre, uzaklik));
                 }
             }

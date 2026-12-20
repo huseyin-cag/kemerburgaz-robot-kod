@@ -150,7 +150,7 @@ public class PcShooterTesti extends OpMode {
                 besliyor = false;
             }
             sGuc = volan.pidf(hedef, dt, volt, PcKontrol.kF);
-            boolean hazir = hedef > 0 && rpm >= hedef - PcKontrol.hazirTolerans;
+            boolean hazir = hedef > 0 && Math.abs(rpm - hedef) <= PcKontrol.hazirTolerans;
             if (hazir && hazirOlmaSuresi < 0) {
                 hazirOlmaSuresi = hazirSayac.seconds();
             }

@@ -31,7 +31,8 @@
 | X / Kare | Basılıyken feederı elle çalıştırır, RPM kontrolünü beklemez |
 | B / Daire | Flower aç veya kapat |
 | D-pad sağ ve sol | Flower servo ofsetini 5° artır veya azalt |
-| D-pad aşağı | Robot dururken geçerli Limelight ölçümüyle X, Y ve açıyı güncelle |
+| D-pad yukarı | Her maç modu yalnızca odometriyle açılır. TeleOp veya otonom INIT sırasında LL desteğini açıp kapatır. TeleOp sürüşünde de kullanılabilir. |
+| D-pad aşağı | LL açıkken robot dururken geçerli Limelight ölçümüyle X, Y ve açıyı güncelle |
 | Back / Share | Saha merkezli normal sürüş ve robot merkezli tam manuel mod arasında geçiş. Tam manuel modda shooter hedefi 2900 RPM. |
 | Y–A / Üçgen–Çarpı | Atış noktası testi etkinse test hedefini 50 RPM artır veya azalt |
 
@@ -46,7 +47,7 @@
 
 1. Control Hub donanım adını `limelight` olarak ayarla. Kod, yalnızca tek bir Limelight kayıtlıysa farklı bir adı da kabul eder. Limelight'ta Pipeline 0, Full 3D, doğru BIOBUZZ saha haritası ve ölçülen kamera montaj ofsetlerini kullan.
 2. Driver Station'da **LL Kamera Test → INIT** aç. Robotu bilinen saha koordinatına ve açıya yerleştir. `Saha pozu` satırında X/Y/Z, açı ve tag sayısını kontrol et. Saha merkezi orijin, +X Blue duvarı ve +Y seyirciden uzağa. İşaret ve açı hatalarını yakalamak için iki yarıda ve farklı açılarda test et.
-3. Blue veya Red TeleOp'ta robot dururken **D-pad aşağı** ile aynı ölçümü Pinpoint'e yaz. Telemetri sonucunu kontrol et. Kod hazır Pinpoint, geçerli Pipeline 0 karesi, en az bir tag ve en fazla 140 ms kare yaşı ister. Tag görünür görünmez kendiliğinden konum yazımı yapılmaz.
+3. Blue veya Red TeleOp'ta D-pad yukarı ile LL açıldıktan sonra robot dururken **D-pad aşağı** ile aynı ölçümü Pinpoint'e yaz. Telemetri sonucunu kontrol et. Kod hazır Pinpoint, geçerli Pipeline 0 karesi, en az bir tag ve en fazla 140 ms kare yaşı ister. Tag görünür görünmez kendiliğinden konum yazımı yapılmaz.
 
 ## Otonom ve teslim sonrası saha kontrolü
 
