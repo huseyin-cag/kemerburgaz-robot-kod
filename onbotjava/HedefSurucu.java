@@ -35,6 +35,20 @@ public class HedefSurucu {
     // Hızlanma sınırı ve yan düzeltme artık sayfadan: PcKontrol.odoIvme, PcKontrol.odoYanKp
 
     private boolean aktif;
+    private final boolean otonom;
+
+    public HedefSurucu() {
+        this(false);
+    }
+
+    public HedefSurucu(boolean otonom) {
+        this.otonom = otonom;
+    }
+
+    private double maxGuc() {
+        return otonom ? 1.0 : PcKontrol.odoMaxHiz;
+    }
+
     /** Gidiş çizgisi (başlangıçtan hedefe birim yön) ve uzunluğu; dönüşte 0. */
     private double yolX, yolY, yolUzunluk;
     private double enBuyukSapma;
@@ -313,10 +327,10 @@ public class HedefSurucu {
             }
             ua = yavaslamaSiniri(ua, kalan, konumTol);
             double uc = PcKontrol.odoYanKp * yanal - PcKontrol.odoKd * vYanal;
-            double ucSinir = PcKontrol.odoMaxHiz * 0.5;
+            double ucSinir = maxGuc() * 0.5;
             uc = Math.max(-ucSinir, Math.min(ucSinir, uc));
             // Toplam güç en yüksek gücü aşmasın; önce yanal düzeltmeye yer bırak.
-            double uaSinir = Math.sqrt(Math.max(0, PcKontrol.odoMaxHiz * PcKontrol.odoMaxHiz - uc * uc));
+            double uaSinir = Math.sqrt(Math.max(0, maxGuc() * maxGuc() - uc * uc));
             ua = Math.max(-uaSinir, Math.min(uaSinir, ua));
             ux = ua * tx + uc * nx;
             uy = ua * ty + uc * ny;
@@ -329,9 +343,9 @@ public class HedefSurucu {
                 uy *= PcKontrol.odoKs / u;
                 u = PcKontrol.odoKs;
             }
-            if (u > PcKontrol.odoMaxHiz) {
-                ux *= PcKontrol.odoMaxHiz / u;
-                uy *= PcKontrol.odoMaxHiz / u;
+            if (u > maxGuc()) {
+                ux *= maxGuc() / u;
+                uy *= maxGuc() / u;
             }
         }
         double ileri = ux * Math.cos(h) + uy * Math.sin(h);
@@ -341,7 +355,7 @@ public class HedefSurucu {
             hedefAci = Math.atan2(yolY, yolX);   // düz yolda gidiş yönü sabit
         }
         double ehDerece = Math.toDegrees(aciFarki(hedefAci, h));
-        double w = donusPid.hesapla(ehDerece, Math.toDegrees(vh), dt, aciTol, PcKontrol.odoMaxHiz);
+        double w = donusPid.hesapla(ehDerece, Math.toDegrees(vh), dt, aciTol, maxGuc());
 
         boolean yakin = mesafe <= konumTol && Math.abs(ehDerece) <= aciTol;
         boolean durmus = Math.hypot(vx, vy) < DURMUS_HIZ_MM_SN
@@ -364,7 +378,7 @@ public class HedefSurucu {
             if (!varisBekliyor) {
                 varisBekliyor = true;
                 varisSayac.reset();
-            } else if (varisSayac.seconds() > 0.2) {
+            } else if (varisSayac.seconds() > (otonom ? 0.05 : 0.20)) {
                 bitir(s, "TAMAM");
                 s.dur();
                 return;
@@ -451,15 +465,15 @@ public class HedefSurucu {
         }
         if (egrilik > 1e-6) {
             double gucSiniri = Math.max(PcKontrol.odoKs,
-                    Math.sqrt(VIRAJ_IVME_MM_SN2 / egrilik) / GUC_BASINA_HIZ_MM_SN);
+                    Math.sqrt((otonom ? 1800 : VIRAJ_IVME_MM_SN2) / egrilik) / GUC_BASINA_HIZ_MM_SN);
             if (Math.abs(ua) > gucSiniri) {
                 ua = Math.signum(ua) * gucSiniri;
             }
         }
         double uc = PcKontrol.odoYanKp * yanal - PcKontrol.odoKd * vYanal;
-        double ucSinir = PcKontrol.odoMaxHiz * 0.5;
+        double ucSinir = maxGuc() * 0.5;
         uc = Math.max(-ucSinir, Math.min(ucSinir, uc));
-        double uaSinir = Math.sqrt(Math.max(0, PcKontrol.odoMaxHiz * PcKontrol.odoMaxHiz - uc * uc));
+        double uaSinir = Math.sqrt(Math.max(0, maxGuc() * maxGuc() - uc * uc));
         ua = Math.max(-uaSinir, Math.min(uaSinir, ua));
 
         if (yolaBak) {
@@ -511,12 +525,13 @@ public class HedefSurucu {
      * zamanında yavaşlar; kazancı artırınca hedefin aşılması (robotta ölçüldü) böyle önlenir.
      * odoFren = 0 ise kapalı.
      */
-    private static double yavaslamaSiniri(double u, double kalanMm, double tolMm) {
-        if (PcKontrol.odoFren <= 0) {
+    private double yavaslamaSiniri(double u, double kalanMm, double tolMm) {
+        double fren = otonom ? 700 : PcKontrol.odoFren;
+        if (fren <= 0) {
             return u;
         }
         double kalan = Math.max(0, Math.abs(kalanMm) - tolMm * 0.5);
-        double hizSiniri = Math.sqrt(2 * PcKontrol.odoFren * kalan);
+        double hizSiniri = Math.sqrt(2 * fren * kalan);
         double gucSiniri = Math.max(PcKontrol.odoKs, hizSiniri / GUC_BASINA_HIZ_MM_SN);
         if (Math.abs(u) > gucSiniri && Math.signum(u) == Math.signum(kalanMm)) {
             return Math.signum(u) * gucSiniri;

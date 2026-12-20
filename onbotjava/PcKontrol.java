@@ -110,8 +110,8 @@ public class PcKontrol {
     public static volatile double hazirTolerans = 50;
     /**
      * Sabit atış noktasının (hive'ın tam karşısı, -305,-1500; girişe 1195 mm) RPM'i. Robot
-     * girişe bu mesafenin ±SABIT_NOKTA_PAYI_MM içindeyse tablo / sayfa RPM'i yerine bu kullanılır
-     * (TeleOp ateşi ve otonomun bu noktadaki atışları). 2026-12-06: 2950 -> 2900 -> 3000.
+     * girişe bu mesafenin ±SABIT_NOKTA_PAYI_MM içindeyse otonomda bu ayar önceliklidir.
+     * TeleOp'ta ölçüm tablosu değer üretmediğinde kullanılır. 2026-12-06: 2950 -> 2900 -> 3000.
      */
     public static volatile double sabitNoktaRpm = 3000;
     /** Varsayılan sabitNoktaRpm değişince artır: dosyadaki eski değer bir kez yok sayılır. */
@@ -259,27 +259,27 @@ public class PcKontrol {
     // REV Smart Robot Servo 0..270 derece döner, açı arttıkça saat yönünde (çıkış dişlisine bakınca).
     // Kapalı açı + açılış açısı ayarlanır; açık açı HESAPLANIR (açık = kapalı + açılış).
     // Servo bir yere takılıp kayınca yalnız kapalı açıyı düzeltmek yeter (TeleOp D-pad sol / sağ):
-    // açık da aynı miktar kayar, kolun açılma miktarı değişmez.
-    /** Kapalı açısı (derece). 2026-12-05 PC Servo Testi ile robotta bulundu. */
-    public static volatile double flowerKapali = 0;
-    /** Açılış açısı: kapalıdan açığa kaç derece döner (2026-12-06: 110). */
-    public static volatile double flowerAcilis = 110;
-    /** Açık açısı (derece) = flowerKapali + flowerAcilis; elle yazma, flowerAcikHesapla() kullan. */
-    public static volatile double flowerAcik = 110;
+    // açık açı da 15–115 derece aralığında yeniden hesaplanır.
+    public static volatile double flowerKapali = FlowerMek.MIN_ACI;
+    /** İstenen açılış açısı, kapalı konuma göre derece cinsinden. */
+    public static volatile double flowerAcilis = FlowerMek.MAX_ACI - FlowerMek.MIN_ACI;
+    /** Hareket aralığına sınırlanmış açık açı. */
+    public static volatile double flowerAcik = FlowerMek.MAX_ACI;
 
-    /** flowerAcik'ı kapalı + açılıştan yeniden hesaplar (0..270). */
+    /** Kapalı ve açık komut açılarını mekanizmanın hareket aralığına sınırlar. */
     public static void flowerAcikHesapla() {
-        flowerAcik = Math.max(0, Math.min(FlowerMek.TAM_ACI, flowerKapali + flowerAcilis));
+        flowerKapali = FlowerMek.sinirla(flowerKapali);
+        flowerAcik = FlowerMek.sinirla(flowerKapali + flowerAcilis);
     }
     /**
      * Flower açı varsayılanları değişince artır: robottaki dosyada daha eski sürüm varsa açık /
      * kapalı açılar bir kez koddan alınır (sonra sayfadan yapılan ayarlar korunur).
      * 1: kapalı 10, açık 113 derece (2026-12-05).
      * 2: açılış 110 derece (2026-12-06); kayıtlı kapalı açı korunur.
-     * 3: kapalı = servonun 0 noktası (2026-12-06): kol servo 0'dayken kapalı takılıyor; robot
-     *    açılınca servo YERİNDEN OYNAMAZ (eskiden 10 dereceye gidip kolu indiriyordu).
+     * 3: kapalı = servonun 0 noktası (2026-12-06).
+     * 4: kapalı 15, açık 115 derece.
      */
-    public static final int FLOWER_AYAR_SURUMU = 3;
+    public static final int FLOWER_AYAR_SURUMU = 4;
     /** Otonomda aç/kapat komutundan sonra servonun yerine gitmesi için beklenen süre (sn). */
     public static volatile double flowerSure = 0.4;
 
@@ -287,69 +287,81 @@ public class PcKontrol {
     private static final String VARSAYILAN_BASLANGIC = "P," + Saha.RED_BASLANGIC_X + ","
             + Saha.RED_BASLANGIC_Y + "," + Saha.RED_BASLANGIC_ACI;
 
-    /**
-     * Otonom 1: alt duvarın ortasından (kenarı X çizgisinde, sahaya bakıyor) başlar.
-     * Atış -> sol duvardaki flower -> (-840,940)'den durmadan geçip üstte atış -> sol loading.
-     */
-    public static final String OTONOM1_PLAN = "N,Alt orta;P,-222.5,-1600.3,90;"
-            + "S,1;G,-305,-1500,-;A,2.5;S,0;"
-            + "G,-1220,-610,0;I,1;F,1;G,-1430,-610,0;B,2;G,-1220,-610,0;I,0;F,0;"
-            + "V,-840,940;S,1;G,-540,1480,H;A,2.5;"
-            + "G,-1530,900,0";
-    /**
-     * Otonom 2: varsayılan RED başlangıcından (sol duvar, alt) başlar.
-     * Atış -> sol duvardaki flower -> (-840,940)'den durmadan geçip üstte atış -> sol loading.
-     */
-    public static final String OTONOM2_PLAN = "N,Sol alt;" + VARSAYILAN_BASLANGIC + ";"
-            + "S,1;G,-305,-1500,H;A,2.5;S,0;"
+    // İlk atış noktasından sonra iki rota aynı toplama, atış ve park adımlarını izler.
+    private static final String UC_ATIS_DEVAMI =
+            "A,3.3;I,1;F,1,P;G,-1260,-610,0;G,-1410,-610,0;B,0.5;G,-1260,-610,0;"
+            + "G,-830,1420,H;I,0;A,3.3;I,1;G,-610,1280,-90;G,-610,1430,-90;B,0.5;"
+            + "G,-610,1280,-90;F,0,P;G,-830,1420,H;I,0;A,3.3;S,0;G,-1460,1200,-";
+    // Red: arka kenar 0 duvarında, sol kenar W çizgisinde.
+    public static final String OTONOM1_PLAN =
+            "N,Uc atis W;P,-387.1,-1600.3,90;S,1;V,-387,-1310,-;G,-1010,-1337,H;" + UC_ATIS_DEVAMI;
+    public static final String OTONOM2_PLAN =
+            "N,Uc atis;P,-1600.3,-996.7,0;S,1;V,-1260,-1190,-;G,-1010,-1337,H;" + UC_ATIS_DEVAMI;
+    private static final String OTONOM1_16 =
+            "N,Alt orta;P,-222.5,-1600.3,90;S,1;G,-305,-1500,-;A,2.5;S,0;G,-1220,-610,0;I,1;F,1;"
+            + "G,-1430,-610,0;B,2;G,-1220,-610,0;I,0;F,0;S,1;G,-1010,1337,H;A,2.5;S,0;"
+            + "G,-1480,1010,-";
+    private static final String OTONOM2_16 =
+            "N,Uc atis;P,-1600.3,-996.7,0;S,1;V,-1260,-1190,-;G,-1010,-1337,H;A,3.3;"
+            + "I,1;F,1,P;G,-1260,-610,0;G,-1410,-610,0;B,0.5;G,-1260,-610,0;G,-830,1420,H;I,0;A,3.3;"
+            + "I,1;G,-610,1280,-90;G,-610,1430,-90;B,0.5;G,-610,1280,-90;F,0,P;G,-830,1420,H;I,0;A,3.3;S,0";
+    private static final String OTONOM2_15 =
+            "N,Uc atis;P,-1600.3,-996.7,0;S,1;V,-1260,-1190,-;G,-1010,-1337,H;A,3.3;"
+            + "I,1;F,1;G,-1260,-610,0;G,-1410,-610,0;B,0.5;V,-1090,-610,-;G,-830,1420,H;I,0;A,3.3;"
+            + "I,1;G,-610,1280,-90;G,-610,1430,-90;B,0.5;G,-830,1420,H;I,0;F,0;A,3.3;S,0";
+    private static final String OTONOM2_14 =
+            "N,Uc atis;P,-1600.3,-996.7,0;S,1;V,-1260,-1190,-;G,-1010,-1337,H;A,3.3;"
+            + "I,1;F,1;G,-1410,-620,0;B,0.7;V,-1090,-620,-;G,-830,1420,H;I,0;A,3.3;"
+            + "I,1;G,-610,1430,-90;B,0.7;G,-830,1420,H;I,0;F,0;A,3.3;S,0";
+    private static final String OTONOM2_13 =
+            "N,Sol alt;P,-1600.3,-996.7,0;S,1;V,-1260,-1190,-;G,-1010,-1337,H;A,3.5;S,0;I,1;F,1;"
+            + "G,-1410,-620,0,E,-1010,-620;B,2;G,-1220,-620,0;I,0;F,0;S,1;G,-1010,1337,H;A,3.5;S,0;"
+            + "G,-1480,1010,-";
+    // Garden: dönüşe köşeden çıktıktan sonra uzun yolda başla.
+    public static final String OTONOM3_PLAN =
+            "N,Garden;P,-222.5,-1600.3,90;S,1;G,-305,-1500,H;A,2.5;S,0;G,-1580,-1250,90;I,1;F,1;"
+            + "G,-1580,-1466,90;G,-1580,-1250,90;I,0;F,0;S,1;V,-1190,-710,-;G,-1010,1337,H;A,2.5;"
+            + "S,0;G,-1480,1010,-";
+    // Sol Garden: ilk dönüşten önce duvardan ayrıl.
+    public static final String OTONOM4_PLAN =
+            "N,Sol garden;P,-1600.3,-996.7,0;S,1;V,-1260,-1190,-;G,-1010,-1337,H;A,2.5;S,0;"
+            + "G,-1580,-1250,90;I,1;F,1;G,-1580,-1466,90;G,-1580,-1250,90;I,0;F,0;S,1;"
+            + "V,-1190,-710,-;G,-1010,1337,H;A,2.5;S,0;G,-1480,1010,-";
+    // Orta: duvardan ayrıl, üst hücreye at ve park et.
+    public static final String OTONOM5_PLAN =
+            "N,Orta;P,-1600.3,222.5,0;S,1;V,-1250,580,-;G,-1010,1337,H;A,2.5;S,0;"
+            + "G,-1580,1096.7,0";
+    // Park: dönüş yapmadan yükleme bölgesine kay.
+    public static final String OTONOM6_PLAN =
+            "N,Park;P,-1600.3,222.5,0;G,-1580,1096.7,0";
+    // X atış: Hive köşesini dışarıdan geç.
+    public static final String OTONOM7_PLAN =
+            "N,X atis;P,-222.5,-1600.3,90;S,1;G,-305,-1500,H;A,2.5;S,0;V,-1250,-540;"
+            + "G,-1580,1096.7,0";
+    private static final String ESKI_OTONOM2_ADIMLARI =
+            "S,1;G,-305,-1500,H;A,2.5;S,0;"
             + "G,-1030,-620,0;I,1;F,1;G,-1410,-620,0;B,2;G,-1220,-620,0;I,0;F,0;"
             + "V,-840,940;S,1;G,-540,1480,H;A,2.5;"
             + "G,-1510,920,0";
-    /**
-     * Otonom 3 (Garden): alt duvarın ortasından başlar (Otonom 1 ile aynı). Atış -> sol alt
-     * köşedeki GARDEN'a flower mek açık, ARKASI duvara dönük geri girer (mek ucu duvardan ~3 cm),
-     * garden'dan çıkınca (y -1250) mek kapanır (içeride kapanınca çarpıyordu) -> sol taraftan dümdüz yukarı (açı sabit),
-     * 4. çizgiyi geçince hive'a dönerek ÜST hücreye atış
-     * (her hücreye bir atış; girişe 1450 mm, 35 derece) -> sol loading.
-     * Dalış derinliği (y -1466) sahada ayarlanmalı.
-     */
-    public static final String OTONOM3_PLAN = "N,Garden;P,-222.5,-1600.3,90;"
-            + "S,1;G,-305,-1500,H;A,2.5;S,0;"
-            + "G,-1600,-1250,90;I,1;F,1;G,-1600,-1466,90;G,-1600,-1250,90;I,0;F,0;"
-            + "S,1;V,-1252,760,-;G,-1137,1493,H;A,2.5;"
-            + "G,-1530,900,0";
-    /**
-     * Otonom 4 (Sol garden): Otonom 2 ile aynı başlangıç (sol duvar, alt), yol Otonom 3 gibi.
-     * Garden'a giderken yoldaki ölçülen bölgede ALT hücreye atış (girişe 1423 mm, 54 derece) ->
-     * garden'a flower mek açık geri girer, çıkınca kapanır -> sol taraftan dümdüz yukarı,
-     * 4. çizgiyi geçince hive'a dönerek ÜST hücreye atış -> sol loading.
-     */
-    public static final String OTONOM4_PLAN = "N,Sol garden;" + VARSAYILAN_BASLANGIC + ";"
-            + "S,1;G,-1150,-1450,H;A,2.5;S,0;"
-            + "G,-1600,-1250,90;I,1;F,1;G,-1600,-1466,90;G,-1600,-1250,90;I,0;F,0;"
-            + "S,1;V,-1252,760,-;G,-1137,1493,H;A,2.5;"
-            + "G,-1530,900,0";
-    /**
-     * Otonom 5 (Orta): sağ kenarı 3. çizgide (sol duvar, sahaya bakıyor) başlar -> 5. çizgiye
-     * yakın ölçülen bölgedeki noktaya gidip ÜST hücreye atış -> loading zone'a park
-     * (üst kenarı 5. çizgiyi 10 cm geçer).
-     */
-    public static final String OTONOM5_PLAN = "N,Orta;P,-1600.3,222.5,0;"
-            + "S,1;G,-1137,1493,H;A,2.5;S,0;"
-            + "G,-1580,1096.7,0";
-    /**
-     * Otonom 6 (Park): Otonom 5 ile aynı başlangıç, sadece yana kayıp loading zone'a girer.
-     * Açı değişmez (sahaya bakar); üst (sol) kenarı 5. çizgiyi 10 cm geçince durur
-     * (merkez y = 1219.2 + 100 - 222.5 = 1096.7).
-     */
-    public static final String OTONOM6_PLAN = "N,Park;P,-1600.3,222.5,0;"
-            + "G,-1580,1096.7,0";
-    /**
-     * Otonom 7 (X atis): alt duvarda, sahaya bakıyor, sağ kenarı X çizgisinde (Otonom 1 ile aynı
-     * başlangıç) -> sabit atış noktası (-305,-1500, hive'ın tam karşısı) ALT hücreye atış ->
-     * hive'ın solundan (-1150,0) durmadan geçip loading zone'a park (Park otonomuyla aynı yer).
-     */
-    public static final String OTONOM7_PLAN = "N,X atis;P,-222.5,-1600.3,90;S,1;G,-305,-1500,H;A,2.5;S,0;V,-1250,-300;G,-1580,1096.7,0";
+    // Yalnız varsayılan rotaları yükselt, sürücünün düzenlediği planları koru.
+    private static final String[] PLANLAR_12 = {
+        "N,Alt orta;P,-222.5,-1600.3,90;S,1;G,-305,-1500,-;A,2.5;S,0;G,-1220,-610,0;I,1;F,1;"
+            + "G,-1430,-610,0;B,2;G,-1220,-610,0;I,0;F,0;V,-840,940;S,1;G,-540,1480,H;A,2.5;"
+            + "G,-1530,900,0",
+        "N,Sol alt;P,-1600.3,-996.7,0;S,1;G,-940,-1380,H;A,3.5;S,0;I,1;F,1;V,-1160,-620;"
+            + "G,-1410,-620,0;B,2;G,-1220,-620,0;I,0;F,0;S,1;V,-1040,850;G,-940,1380,H;A,3.5;S,0;"
+            + "G,-1510,920,0",
+        "N,Garden;P,-222.5,-1600.3,90;S,1;G,-305,-1500,H;A,2.5;S,0;G,-1600,-1250,90;I,1;F,1;"
+            + "G,-1600,-1466,90;G,-1600,-1250,90;I,0;F,0;S,1;V,-1252,760,-;G,-1137,1493,H;A,2.5;"
+            + "G,-1530,900,0",
+        "N,Sol garden;P,-1600.3,-996.7,0;S,1;G,-1150,-1450,H;A,2.5;S,0;G,-1600,-1250,90;I,1;"
+            + "F,1;G,-1600,-1466,90;G,-1600,-1250,90;I,0;F,0;S,1;V,-1252,760,-;G,-1137,1493,H;"
+            + "A,2.5;G,-1530,900,0",
+        "N,Orta;P,-1600.3,222.5,0;S,1;G,-1137,1493,H;A,2.5;S,0;G,-1580,1096.7,0",
+        "N,Park;P,-1600.3,222.5,0;G,-1580,1096.7,0",
+        "N,X atis;P,-222.5,-1600.3,90;S,1;G,-305,-1500,H;A,2.5;S,0;V,-1250,-300;"
+            + "G,-1580,1096.7,0"
+    };
     public static final String VARSAYILAN_PLAN = OTONOM1_PLAN;
     /**
      * Koddaki varsayılan planların sürümü. Robottaki ayar dosyasındaki sürüm bundan küçükse
@@ -364,7 +376,12 @@ public class PcKontrol {
     // 8: Otonom 1/2 flower mek'i flower'dan çıktıktan sonra (x -1220) kapatır
     // 9: Otonom 3/4 mek'i garden'dan çıktıktan sonra (y -1250) kapatır (içeride kapanınca çarpıyordu)
     // 10: Otonom 1 flower'a 3 cm daha yakın (x -1400 -> -1430)
-    public static final int PLAN_SURUMU = 10;
+    // 11: yalnız eski varsayılan Otonom 2'yi daha kısa rotaya geçir.
+    // 12: Otonom 2'de her iki besleme süresi 3,5 sn.
+    // 13: duvardan açılma, sürüş sırasında dönüş ve Flower yaklaşımı.
+    // 14: Otonom 2'de iki Flower'dan topla ve üç seri at.
+    // 15: Her Flower önünde hizalanıp son 150 mm boyunca düz geri git.
+    public static final int PLAN_SURUMU = 17;
     /** otoPlanlar[0] = Otonom 1 ... */
     public static final String[] otoPlanlar = new String[OTONOM_SAYISI];
     static {
@@ -674,12 +691,22 @@ public class PcKontrol {
             aciKi = oku(p, "aciKi", aciKi);
             odoFren = oku(p, "odoFren", odoFren);
             // Dosyadaki planlar koddaki varsayılanlardan eskiyse Otonom 1 ve 2 koddan gelir.
-            boolean eskiPlanlar = oku(p, "planSurumu", 0) < PLAN_SURUMU;
+            double planSurumu = oku(p, "planSurumu", 0);
+            boolean eskiPlanlar = planSurumu < 10;
             for (int i = 0; i < OTONOM_SAYISI; i++) {
                 if (eskiPlanlar && i < 2) continue;
                 if (eskiPlanlar && i == 2 && v0(p, i).startsWith("N,Garden;")) continue;   // eski Garden planı
                 if (eskiPlanlar && i == 3 && v0(p, i).startsWith("N,Sol garden;")) continue;   // eski Sol garden
                 String v = p.getProperty("otoPlan" + (i + 1));
+                if (i == 1 && planSurumu < 11 && otonom2Eslesiyor(v, ESKI_OTONOM2_ADIMLARI)) continue;
+                if (i == 1 && planSurumu < 12
+                        && PLANLAR_12[1].replace("A,3.5;", "A,2.5;").equals(standartPlan(v))) continue;
+                if (planSurumu < 13 && PLANLAR_12[i].equals(standartPlan(v))) continue;
+                if (i == 1 && planSurumu < 14 && OTONOM2_13.equals(standartPlan(v))) continue;
+                if (planSurumu < 17 && ((i == 0 && OTONOM1_16.equals(standartPlan(v)))
+                        || (i == 1 && OTONOM2_16.equals(standartPlan(v))))) continue;
+                if (i == 1 && planSurumu < 16 && OTONOM2_15.equals(standartPlan(v))) continue;
+                if (i == 1 && planSurumu < 15 && OTONOM2_14.equals(standartPlan(v))) continue;
                 // Dosyadaki plan boşsa (adımı yok) koddaki varsayılan kalır (ör. yeni Otonom 3).
                 // Otonom 3'ün ilk (yana süpüren) hali kayıtlıysa yenisi gelsin.
                 if (v != null && !(i >= 2 && bosPlan(v))
@@ -689,24 +716,34 @@ public class PcKontrol {
             }
             double flowerSurum = oku(p, "flowerSurumu", 0);
             boolean eskiFlower = flowerSurum < FLOWER_AYAR_SURUMU;
-            // Sürüm 2 dosyası: kapalı koddan (0) gelir, kayıtlı açılış kalır.
-            if (eskiFlower && flowerSurum >= 2) {
-                flowerAcilis = oku(p, "flowerAcilisDerece", flowerAcilis);
-            }
             if (!eskiFlower) {
                 flowerAcik = oku(p, "flowerAcikDerece", flowerAcik);
                 flowerKapali = oku(p, "flowerKapaliDerece", flowerKapali);
                 // Eski dosyada açılış yok: kayıtlı açık - kapalı farkı açılış olur.
                 flowerAcilis = oku(p, "flowerAcilisDerece", flowerAcik - flowerKapali);
+            } else {
+                flowerKapali = FlowerMek.MIN_ACI;
+                flowerAcilis = FlowerMek.MAX_ACI - FlowerMek.MIN_ACI;
             }
             flowerAcikHesapla();
             flowerSure = oku(p, "flowerSure", flowerSure);
-            if (eskiPlanlar || eskiShooter || eskiFlower || eskiTolerans) {
+            if (planSurumu < PLAN_SURUMU || eskiShooter || eskiFlower || eskiTolerans) {
                 ayarlariKaydet();   // yeni planlar / shooter değerleri ve sürüm dosyaya yazılsın (bir kez)
             }
         } catch (Exception e) {
             RobotLog.ww("PcKontrol", "ayarlar okunamadi: %s", e.toString());
         }
+    }
+
+    private static String standartPlan(String plan) {
+        if (plan == null) return "";
+        return plan.replace(VARSAYILAN_BASLANGIC + ";", "P,-1600.3,-996.7,0;")
+                .replace("G,-1580,1097,0", "G,-1580,1096.7,0");
+    }
+
+    private static boolean otonom2Eslesiyor(String plan, String adimlar) {
+        return ("N,Sol alt;" + VARSAYILAN_BASLANGIC + ";" + adimlar).equals(plan)
+                || ("N,Sol alt;P,-1600.3,-996.7,0;" + adimlar).equals(plan);
     }
 
     private static double oku(Properties p, String ad, double varsayilan) {
@@ -998,7 +1035,7 @@ public class PcKontrol {
                 otoPlanlar[i] = planTemizle(q.get("plan" + (i + 1)));
             }
         }
-        if (q.containsKey("flk")) flowerKapali = sinirla(sayi(q.get("flk"), flowerKapali), 0, FlowerMek.TAM_ACI);
+        if (q.containsKey("flk")) flowerKapali = FlowerMek.sinirla(sayi(q.get("flk"), flowerKapali));
         if (q.containsKey("flo")) flowerAcilis = sinirla(sayi(q.get("flo"), flowerAcilis), -FlowerMek.TAM_ACI, FlowerMek.TAM_ACI);
         if (q.containsKey("fla") && !q.containsKey("flo")) {   // eski sayfa: açık açı yazıldıysa açılışa çevir
             flowerAcilis = sayi(q.get("fla"), flowerAcik) - flowerKapali;

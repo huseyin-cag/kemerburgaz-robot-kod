@@ -186,6 +186,19 @@ public class AkimKaydi {
     }
 
     /**
+     * Son ölçülen toplam akım (A, hub'ların toplamı); ölçüm yoksa NaN.
+     * Otonom şase akım koruması kullanır.
+     */
+    double tazeToplamAkim() {
+        if (!ACIK || kapatIstegi || hublar.isEmpty()) return Double.NaN;
+        long simdi = System.currentTimeMillis();
+        for (int i = 0; i < hubAkim.length; i++) {
+            if (!Double.isFinite(hubAkim[i]) || simdi - hubMs[i] > TAZE_MS) return Double.NaN;
+        }
+        return toplamAkim();
+    }
+
+    /**
      * Bu OpMode'da en son ölçülen motor akımı (A), konfigürasyon adıyla ("feeder", "intake",
      * "shooter2"...). Ekrana yazmak için: fazladan donanım okuması yapmaz. Yoksa NaN.
      */

@@ -146,6 +146,64 @@ public class Saha {
     public static final double ATIS_DUVAR_BOSLUGU_MM = 20;
     /** Flower mek açıkken robotun arkasından taşan uzunluk (mm; planlayıcıdaki FLOWER_UZUNLUK). */
     public static final double FLOWER_UZUNLUK_MM = 105;
+    private static final double FLOWER_GENISLIK_MM = 300;
+    private static final double FLOWER_YARICAP_MM = 85;
+    private static final double FLOWER_DUVAR_OFSET_MM = 70;
+    private static final double GARDEN_DERINLIK_MM = 60;
+    private static final double FLOWER_KAPATMA_PAYI_MM = 25;
+
+    /** Flower'a doğru robotun arka ekseni boyunca düz geri giriş. */
+    static boolean flowerGirisHatti(double x, double y, double nx, double ny, double aci) {
+        double rad = Math.toRadians(aci);
+        double ileri = (nx - x) * Math.cos(rad) + (ny - y) * Math.sin(rad);
+        double yan = (ny - y) * Math.cos(rad) - (nx - x) * Math.sin(rad);
+        boolean solSag = Math.abs(Math.abs(ny) - KARO_MM) <= 15 && nx * ny > 0
+                && Math.abs(nx + 1410 * Math.cos(rad)) <= 35;
+        boolean altUst = Math.abs(Math.abs(nx) - KARO_MM) <= 15 && nx * ny < 0
+                && Math.abs(ny + 1430 * Math.sin(rad)) <= 35;
+        return ileri < -100 && ileri >= -200 && Math.abs(yan) < 1 && (solSag || altUst);
+    }
+
+    static boolean flowerHizali(double x, double y, double aci, double hx, double hy, double hedefAci) {
+        return Math.hypot(x - hx, y - hy) <= 20
+                && Math.abs(Math.IEEEremainder(aci - hedefAci, 360)) <= 2;
+    }
+
+    /** Açık mekanizmanın arkadaki alanı Flower veya Garden bölgesine değiyor mu? */
+    static boolean flowerKapatmaEngeli(double x, double y, double aciDerece) {
+        if (!(Double.isFinite(x) && Double.isFinite(y) && Double.isFinite(aciDerece))) return true;
+        double c = Math.cos(Math.toRadians(aciDerece));
+        double s = Math.sin(Math.toRadians(aciDerece));
+        double geri = (ROBOT_BOY_MM + FLOWER_UZUNLUK_MM) / 2;
+        double merkezX = x - geri * c, merkezY = y - geri * s;
+        double boy = FLOWER_UZUNLUK_MM / 2 + FLOWER_KAPATMA_PAYI_MM;
+        double en = Math.min(FLOWER_GENISLIK_MM, ROBOT_EN_MM) / 2 + FLOWER_KAPATMA_PAYI_MM;
+        double absC = Math.abs(c), absS = Math.abs(s);
+        double gardenEn = KARO_MM / 2, gardenBoy = GARDEN_DERINLIK_MM / 2;
+        // Red ve Blue geometrileri saha merkezine göre 180 derece çevrilir.
+        for (int yon : new int[]{1, -1}) {
+            if (flowerAlaninaDegiyor(yon * (-YARI_MM + FLOWER_DUVAR_OFSET_MM), yon * -KARO_MM,
+                    merkezX, merkezY, c, s, boy, en)
+                    || flowerAlaninaDegiyor(yon * -KARO_MM, yon * (YARI_MM - FLOWER_DUVAR_OFSET_MM),
+                    merkezX, merkezY, c, s, boy, en)) return true;
+            // Garden dikdörtgeniyle kesişmeyi saha ve mekanizma eksenlerinde kontrol et.
+            double dx = yon * (-YARI_MM + gardenEn) - merkezX;
+            double dy = yon * (-YARI_MM + gardenBoy) - merkezY;
+            if (Math.abs(dx) <= gardenEn + boy * absC + en * absS
+                    && Math.abs(dy) <= gardenBoy + boy * absS + en * absC
+                    && Math.abs(dx * c + dy * s) <= boy + gardenEn * absC + gardenBoy * absS
+                    && Math.abs(-dx * s + dy * c) <= en + gardenEn * absS + gardenBoy * absC) return true;
+        }
+        return false;
+    }
+
+    private static boolean flowerAlaninaDegiyor(double x, double y, double merkezX, double merkezY,
+                                                 double c, double s, double boy, double en) {
+        double dx = x - merkezX, dy = y - merkezY;
+        double ileri = Math.max(0, Math.abs(dx * c + dy * s) - boy);
+        double yan = Math.max(0, Math.abs(-dx * s + dy * c) - en);
+        return Math.hypot(ileri, yan) <= FLOWER_YARICAP_MM;
+    }
 
     // ---------------- Atış bölgesi (2026-12-05 ölçümleri) ----------------
     // Atış Noktası Testi'nde toplar hücre girişine 1145-1550 mm uzaktan, tam karşıdan (0) ittifak

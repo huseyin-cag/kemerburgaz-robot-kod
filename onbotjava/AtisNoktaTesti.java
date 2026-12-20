@@ -24,7 +24,7 @@ import java.util.Map;
  * hedef RPM'i robotun hücre girişine uzaklığına göre bu ölçümlerden lineer hesaplamak.
  *
  * Akış (Red ya da Blue TeleOp çalışırken):
- *   1. Sayfada sahaya ya da numaralı noktaya tıkla (klavyede 1-9, 0 = 10): robot oraya gider ve hücre
+ *   1. Sayfada sahaya ya da numaralı noktaya tıkla (klavyede 4-9, 0 = 10): robot oraya gider ve hücre
  *      ağzındaki en güvenli noktaya döner (HucreNisan). TEST MODU açılır: ateşte atış noktasına gidilmez, robot yerinden nişan
  *      alıp atar; 1. shooter TEST RPM'inde döner (başta AtisTablosu'nun balistik tahmini ya da o
  *      noktada daha önce kaydedilen değer).
@@ -43,6 +43,8 @@ public class AtisNoktaTesti {
 
     public static final File DOSYA = new File("/sdcard/FIRST/atis_rpm_tablosu.csv");
 
+    private static final int ILK_TEST_NOKTASI = 4;
+
     /**
      * Test noktaları (mavi taraf, mm), mesafeye göre sıralı. Mesafe = robot merkezinden üst
      * hücre girişine (304.8, 304.8). Robotun tamamı sahada; hive'dan, sağ duvardaki çiçekten
@@ -50,9 +52,6 @@ public class AtisNoktaTesti {
      * döner (HucreNisan); mesafe yine girişe (RPM ölçüsü değişmedi).
      */
     public static final double[][] NOKTALAR = {
-            {304.8, 1254.8},    // 1:  950 mm, hücrenin tam karşısı (balistik: yetişmeyebilir)
-            {1011.9, 1011.9},   // 2: 1000 mm, çapraz
-            {1338.5, 681.0},    // 3: 1100 mm, sağdan (20 derece)
             {304.8, 1449.8},    // 4: 1145 mm, maçtaki atış noktası (sayfadaki RPM'in referansı)
             {732.3, 1479.4},    // 5: 1250 mm, üstten (70 derece)
             {1188.7, 1188.7},   // 6: 1250 mm, çapraz (5 ile aynı mesafe: açı fark ediyor mu?)
@@ -351,7 +350,7 @@ public class AtisNoktaTesti {
     // ==================================================================
 
     /**
-     * git&x=&y= (saha mm) | dur | rpm&deger= ya da rpm&fark= | kaydet | ekle&no=1..8&rpm= ya da
+     * git&x=&y= (saha mm) | dur | rpm&deger= ya da rpm&fark= | kaydet | ekle&no=4..16&rpm= ya da
      * ekle&mesafe=&rpm= | sil&i= | temizle | test&ac=0/1 | kullan&ac=0/1. Cevap: durum JSON.
      */
     public static String komut(Map<String, String> q) {
@@ -407,11 +406,12 @@ public class AtisNoktaTesti {
             }
             if (q.containsKey("no")) {
                 int no = (int) Double.parseDouble(q.get("no"));
-                if (no < 1 || no > NOKTALAR.length) {
+                int indeks = no - ILK_TEST_NOKTASI;
+                if (indeks < 0 || indeks >= NOKTALAR.length) {
                     mesajYaz("Nokta numarasi yanlis");
                     return;
                 }
-                double[] n = NOKTALAR[no - 1];
+                double[] n = NOKTALAR[indeks];
                 mesajYaz(no + ". nokta: " + kayitEkle(maviMesafe(n[0], n[1]), rpm, n[0], n[1]));
             } else {
                 double m = Double.parseDouble(q.get("mesafe"));
@@ -506,7 +506,7 @@ public class AtisNoktaTesti {
             double m = maviMesafe(n[0], n[1]);
             HucreNisan.Nokta pn = HucreNisan.hesapla(n[0], n[1], Saha.BLUE_HEDEF_X, Saha.BLUE_HEDEF_Y, n[1] >= 0);
             if (i > 0) sb.append(',');
-            sb.append("{\"no\":").append(i + 1)
+            sb.append("{\"no\":").append(i + ILK_TEST_NOKTASI)
                     .append(",\"x\":").append(sayi(kirmizi ? -n[0] : n[0]))
                     .append(",\"y\":").append(sayi(kirmizi ? -n[1] : n[1]))
                     .append(",\"nx\":").append(sayi(kirmizi ? -pn.x : pn.x))

@@ -161,7 +161,7 @@ code{font:12px ui-monospace,Consolas,monospace;background:var(--saha);padding:1p
     <div class="card">
       <h2>Simulasyon tahminleri</h2>
       <div class="ayarlar">
-        <label>En yuksek hiz (mm/sn)<input id="aHiz" type="number" step="50"></label>
+        <label>En yuksek hiz (mm/sn)<input id="aHiz" type="number" step="0.5"></label>
         <label>Hizlanma (mm/sn&sup2;)<input id="aIvme" type="number" step="100"></label>
         <label>Donus hizi (derece/sn)<input id="aDonus" type="number" step="10"></label>
         <label>Shooter hizlanma (sn)<input id="aSpin" type="number" step="0.1"></label>
@@ -327,8 +327,10 @@ let adimlar = [], BAS = { ...VARSAYILAN_BAS };   // aktif otonomun adimlari ve b
 // eski degerler (hiz 1200, donus 180, otur 0.3...) her adimi ~%40 kisa gosteriyordu; eski planlar
 // 27-29 sn gorunuyordu ama robotta 37-41 sn surdu (flower'dan sonra 30 sn doluyordu).
 // otur = noktaya oturma (10 mm / 1 derece toleransla olculdu; gevsek toleransla daha kisa olabilir).
-const AYAR_SURUMU = 2;
-const VARSAYILAN_AYAR = { hiz: 700, ivme: 1500, donus: 60, spin: 2.5, otur: 1.3, flower: 0.1, yan: 0.8 };
+// 0182 Blue TeleOp: duruştan hazır olma 2,59 sn. Servo süresi PcKontrol.flowerSure.
+// Otonom güç sınırı 0,80 → 1,00. Hız doğrusal ölçeklenmiş bir tahmin.
+const AYAR_SURUMU = 5;
+const VARSAYILAN_AYAR = { hiz: 875, ivme: 1500, donus: 60, spin: 2.6, otur: 1.15, flower: 0.4, yan: 0.8 };
 let ayar = { ...VARSAYILAN_AYAR };
 let mavi = false, secili = -1, simT = 0, oynuyor = false, cizelge = null;
 let surukle = null, surukleBasladi = false, basXY = null;
@@ -340,7 +342,7 @@ const sinirla = (v, a, b) => Math.max(a, Math.min(b, v));
 const aciFarki = (a, b) => ((a - b) % 360 + 540) % 360 - 180;
 const aciNormal = a => ((a % 360) + 540) % 360 - 180;
 // ================= Egri yol (robottaki HedefSurucu ile ayni) =================
-const VIRAJ_IVME = 1500;   // mm/sn2; onbotjava/HedefSurucu.VIRAJ_IVME_MM_SN2 ile ayni
+const VIRAJ_IVME = 1800;   // mm/sn2; otonom viraj siniri
 const EGRI_PARCA = 40;
 function egriYol(a, k, b) {   // ikinci derece Bezier a -> (k) -> b; [{x, y, s}] (s: yay uzunlugu)
   const yol = [];
@@ -413,32 +415,35 @@ function baslangicYasla(b) {
 }
 
 // ================= Plan metni =================
-// Otonom 1 ve 2'nin varsayilanlari (onbotjava/PcKontrol.java'daki OTONOM1_PLAN / OTONOM2_PLAN ile ayni).
+// Robot ve planlayıcı aynı Red koordinatlarını kullanır. Blue için 180° döndürülür.
+const UC_ATIS_DEVAMI = 'A,3.3;I,1;F,1,P;G,-1260,-610,0;G,-1410,-610,0;B,0.5;G,-1260,-610,0;G,-830,1420,H;I,0;A,3.3;I,1;G,-610,1280,-90;G,-610,1430,-90;B,0.5;G,-610,1280,-90;F,0,P;G,-830,1420,H;I,0;A,3.3;S,0;G,-1460,1200,-';
 const VARSAYILAN_PLANLAR = [
-  'N,Alt orta;P,-222.5,-1600.3,90;S,1;G,-305,-1500,-;A,2.5;S,0;' +
-  'G,-1220,-610,0;I,1;F,1;G,-1430,-610,0;B,2;G,-1220,-610,0;I,0;F,0;' +
-  'V,-840,940;S,1;G,-540,1480,H;A,2.5;G,-1530,900,0',
-  'N,Sol alt;P,' + VARSAYILAN_BAS.x + ',' + VARSAYILAN_BAS.y + ',0;S,1;G,-305,-1500,H;A,2.5;S,0;' +
-  'G,-1030,-620,0;I,1;F,1;G,-1410,-620,0;B,2;G,-1220,-620,0;I,0;F,0;' +
-  'V,-840,940;S,1;G,-540,1480,H;A,2.5;G,-1510,920,0',
-  // Otonom 3 (Garden): sol alt kosedeki garden'a flower mek acik, arkasi duvara donuk girer,
-  // icerde mek kapanir, sol taraftan yukari cikip UST hucreye atar (her hucreye bir atis)
-  // (PcKontrol.OTONOM3_PLAN ile ayni)
-  'N,Garden;P,-222.5,-1600.3,90;S,1;G,-305,-1500,H;A,2.5;S,0;G,-1600,-1250,90;I,1;F,1;G,-1600,-1466,90;G,-1600,-1250,90;I,0;F,0;S,1;V,-1252,760,-;G,-1137,1493,H;A,2.5;G,-1530,900,0',
+  'N,Uc atis W;P,-387.1,-1600.3,90;S,1;V,-387,-1310,-;G,-1010,-1337,H;' + UC_ATIS_DEVAMI,
+  'N,Uc atis;P,-1600.3,-996.7,0;S,1;V,-1260,-1190,-;G,-1010,-1337,H;' + UC_ATIS_DEVAMI,
+  'N,Garden;P,-222.5,-1600.3,90;S,1;G,-305,-1500,H;A,2.5;S,0;G,-1580,-1250,90;I,1;F,1;G,-1580,-1466,90;G,-1580,-1250,90;I,0;F,0;S,1;V,-1190,-710,-;G,-1010,1337,H;A,2.5;S,0;G,-1480,1010,-',
+  'N,Sol garden;P,-1600.3,-996.7,0;S,1;V,-1260,-1190,-;G,-1010,-1337,H;A,2.5;S,0;G,-1580,-1250,90;I,1;F,1;G,-1580,-1466,90;G,-1580,-1250,90;I,0;F,0;S,1;V,-1190,-710,-;G,-1010,1337,H;A,2.5;S,0;G,-1480,1010,-',
+  'N,Orta;P,-1600.3,222.5,0;S,1;V,-1250,580,-;G,-1010,1337,H;A,2.5;S,0;G,-1580,1096.7,0',
+  'N,Park;P,-1600.3,222.5,0;G,-1580,1096.7,0',
+  'N,X atis;P,-222.5,-1600.3,90;S,1;G,-305,-1500,H;A,2.5;S,0;V,-1250,-540;G,-1580,1096.7,0'
 ];
-// Otonom 4 (Sol garden): Otonom 2'nin baslangici, yol Otonom 3 gibi; alt atis garden'a giderken
-// yoldaki olculen bolgede (PcKontrol.OTONOM4_PLAN ile ayni)
-VARSAYILAN_PLANLAR.push('N,Sol garden;P,' + VARSAYILAN_BAS.x + ',' + VARSAYILAN_BAS.y + ',0;' +
-  'S,1;G,-1150,-1450,H;A,2.5;S,0;G,-1600,-1250,90;I,1;F,1;G,-1600,-1466,90;G,-1600,-1250,90;I,0;F,0;S,1;V,-1252,760,-;G,-1137,1493,H;A,2.5;G,-1530,900,0');
-// Otonom 5 (Orta): sag kenari 3. cizgide baslar, 5'e yakin noktadan UST hucreye atar, loading'e park
-// Otonom 6 (Park): ayni baslangic, yana kayip loading zone'a girer (ust kenari 5. cizgiyi 10 cm gecer)
-// (PcKontrol.OTONOM5_PLAN / OTONOM6_PLAN ile ayni)
-VARSAYILAN_PLANLAR.push('N,Orta;P,-1600.3,222.5,0;S,1;G,-1137,1493,H;A,2.5;S,0;G,-1580,1096.7,0');
-VARSAYILAN_PLANLAR.push('N,Park;P,-1600.3,222.5,0;G,-1580,1096.7,0');
-// Otonom 7 (X atis): sag kenari X cizgisinde (Otonom 1 baslangici), sabit noktadan ALT hucreye atar,
-// hive'in solundan gecip loading zone'a park eder (PcKontrol.OTONOM7_PLAN ile ayni)
-VARSAYILAN_PLANLAR.push('N,X atis;P,-222.5,-1600.3,90;S,1;G,-305,-1500,H;A,2.5;S,0;V,-1250,-300;G,-1580,1096.7,0');
-const PLAN_SURUMU = 10;   // onbotjava/PcKontrol.PLAN_SURUMU ile ayni
+const PLANLAR_12 = [
+  'N,Alt orta;P,-222.5,-1600.3,90;S,1;G,-305,-1500,-;A,2.5;S,0;G,-1220,-610,0;I,1;F,1;G,-1430,-610,0;B,2;G,-1220,-610,0;I,0;F,0;V,-840,940;S,1;G,-540,1480,H;A,2.5;G,-1530,900,0',
+  'N,Sol alt;P,-1600.3,-996.7,0;S,1;G,-940,-1380,H;A,3.5;S,0;I,1;F,1;V,-1160,-620;G,-1410,-620,0;B,2;G,-1220,-620,0;I,0;F,0;S,1;V,-1040,850;G,-940,1380,H;A,3.5;S,0;G,-1510,920,0',
+  'N,Garden;P,-222.5,-1600.3,90;S,1;G,-305,-1500,H;A,2.5;S,0;G,-1600,-1250,90;I,1;F,1;G,-1600,-1466,90;G,-1600,-1250,90;I,0;F,0;S,1;V,-1252,760,-;G,-1137,1493,H;A,2.5;G,-1530,900,0',
+  'N,Sol garden;P,-1600.3,-996.7,0;S,1;G,-1150,-1450,H;A,2.5;S,0;G,-1600,-1250,90;I,1;F,1;G,-1600,-1466,90;G,-1600,-1250,90;I,0;F,0;S,1;V,-1252,760,-;G,-1137,1493,H;A,2.5;G,-1530,900,0',
+  'N,Orta;P,-1600.3,222.5,0;S,1;G,-1137,1493,H;A,2.5;S,0;G,-1580,1096.7,0',
+  'N,Park;P,-1600.3,222.5,0;G,-1580,1096.7,0',
+  'N,X atis;P,-222.5,-1600.3,90;S,1;G,-305,-1500,H;A,2.5;S,0;V,-1250,-300;G,-1580,1096.7,0'
+];
+const PLAN_SURUMU = 17;
+const OTONOM1_16 = 'N,Alt orta;P,-222.5,-1600.3,90;S,1;G,-305,-1500,-;A,2.5;S,0;G,-1220,-610,0;I,1;F,1;G,-1430,-610,0;B,2;G,-1220,-610,0;I,0;F,0;S,1;G,-1010,1337,H;A,2.5;S,0;G,-1480,1010,-';
+const OTONOM2_16 = 'N,Uc atis;P,-1600.3,-996.7,0;S,1;V,-1260,-1190,-;G,-1010,-1337,H;A,3.3;I,1;F,1,P;G,-1260,-610,0;G,-1410,-610,0;B,0.5;G,-1260,-610,0;G,-830,1420,H;I,0;A,3.3;I,1;G,-610,1280,-90;G,-610,1430,-90;B,0.5;G,-610,1280,-90;F,0,P;G,-830,1420,H;I,0;A,3.3;S,0';
+const OTONOM2_15 = 'N,Uc atis;P,-1600.3,-996.7,0;S,1;V,-1260,-1190,-;G,-1010,-1337,H;A,3.3;I,1;F,1;G,-1260,-610,0;G,-1410,-610,0;B,0.5;V,-1090,-610,-;G,-830,1420,H;I,0;A,3.3;I,1;G,-610,1280,-90;G,-610,1430,-90;B,0.5;G,-830,1420,H;I,0;F,0;A,3.3;S,0';
+const OTONOM2_14 = 'N,Uc atis;P,-1600.3,-996.7,0;S,1;V,-1260,-1190,-;G,-1010,-1337,H;A,3.3;I,1;F,1;G,-1410,-620,0;B,0.7;V,-1090,-620,-;G,-830,1420,H;I,0;A,3.3;I,1;G,-610,1430,-90;B,0.7;G,-830,1420,H;I,0;F,0;A,3.3;S,0';
+const OTONOM2_13 = 'N,Sol alt;P,-1600.3,-996.7,0;S,1;V,-1260,-1190,-;G,-1010,-1337,H;A,3.5;S,0;I,1;F,1;G,-1410,-620,0,E,-1010,-620;B,2;G,-1220,-620,0;I,0;F,0;S,1;G,-1010,1337,H;A,3.5;S,0;G,-1480,1010,-';
+const ESKI_OTONOM2 = 'N,Sol alt;P,-1600.3,-996.7,0;S,1;G,-305,-1500,H;A,2.5;S,0;' +
+  'G,-1030,-620,0;I,1;F,1;G,-1410,-620,0;B,2;G,-1220,-620,0;I,0;F,0;' +
+  'V,-840,940;S,1;G,-540,1480,H;A,2.5;G,-1510,920,0';
 function varsayilanOtonom(i) {
   return VARSAYILAN_PLANLAR[i] ? planOku(VARSAYILAN_PLANLAR[i])
                                : { ad: 'Otonom ' + (i + 1), bas: { ...VARSAYILAN_BAS }, adimlar: [] };
@@ -457,7 +462,7 @@ function planMetni(o) {
     else if (s.t === 'G' && s.aci === 'VY') parca.push(`V,${Math.round(s.x)},${Math.round(s.y)},Y${E}`);
     else if (s.t === 'G') parca.push(`G,${Math.round(s.x)},${Math.round(s.y)},${s.aci}${E}`);
     else if (s.t === 'A' || s.t === 'B') parca.push(`${s.t},${+(+s.sn).toFixed(2)}`);
-    else parca.push(`${s.t},${s.v ? 1 : 0}`);
+    else parca.push(`${s.t},${s.v ? 1 : 0}${s.t === 'F' && s.paralel ? ',P' : ''}`);
   });
   return parca.join(';');
 }
@@ -483,7 +488,9 @@ function planOku(metin) {
       const a3 = (v[3] || '').trim().toUpperCase();
       o.adimlar.push({ t: 'G', x: sinirla(n(1), -SINIR, SINIR), y: sinirla(n(2), -SINIR, SINIR), aci: a3 === '-' ? 'V-' : a3 === 'Y' ? 'VY' : 'V', ...k });
     } else if ((t === 'A' || t === 'B') && !isNaN(n(1))) o.adimlar.push({ t, sn: sinirla(n(1), 0, 30) });
-    else if ((t === 'S' || t === 'I' || t === 'F') && !isNaN(n(1))) o.adimlar.push({ t, v: n(1) >= 0.5 });
+    else if ((t === 'S' || t === 'I' || t === 'F') && !isNaN(n(1))) {
+      o.adimlar.push({ t, v: n(1) >= 0.5, paralel: t === 'F' && (v[2] || '').toUpperCase() === 'P' });
+    }
     else o.hatali.push(p);
   });
   return o;
@@ -553,6 +560,17 @@ function sonrakiNokta(i, sadeceGit) {
   return null;
 }
 
+// Saha.flowerGirisHatti ile aynı kısa, duvara dik giriş.
+function flowerDikHat(once, son) {
+  if (!once || !son || once.t !== 'G' || son.t !== 'G' || once.aci !== son.aci || !Number.isFinite(+son.aci)) return false;
+  const rad = +son.aci * Math.PI / 180, c = Math.cos(rad), s = Math.sin(rad);
+  const dx = son.x - once.x, dy = son.y - once.y;
+  const geri = -dx * c - dy * s;
+  const yanDuvar = Math.abs(Math.abs(son.y) - KARO) <= 15 && son.x * son.y > 0 && Math.abs(son.x + 1410 * c) <= 35;
+  const altUst = Math.abs(Math.abs(son.x) - KARO) <= 15 && son.x * son.y < 0 && Math.abs(son.y + 1430 * s) <= 35;
+  return geri > 100 && geri <= 200 && Math.abs(dy * c - dx * s) < 1 && (yanDuvar || altUst);
+}
+
 function cizelgeKur() {
   let p = { ...BAS }, t = 0, shooter = false, shooterT = 0, intake = false, flower = false;
   const parca = [], durumlar = [{ t: 0, shooter: false, intake: false, flower: false }], uyarilar = [];
@@ -570,7 +588,9 @@ function cizelgeKur() {
       const sn = s.aci === 'V' ? sonrakiNokta(i, true) : null;
       const yB = s.aci === 'Y' || s.aci === 'VY' || (s.aci === 'V' && !!sn && sn.aci === 'Y');
       const yol = s.k ? egriYol(p, s.k, s) : null;   // egri: onceki noktadan bu noktaya Bezier
-      const d = yol ? yol[yol.length - 1].s : Math.hypot(s.x - p.x, s.y - p.y);
+      const uzunluk = yol ? yol[yol.length - 1].s : Math.hypot(s.x - p.x, s.y - p.y);
+      // Düz V adımında sürücü hedefe 150 mm kala sonraki etaba geçer.
+      const d = gecis && !yol ? Math.max(0, uzunluk - 150) : uzunluk;
       const gidis = Math.atan2(s.y - p.y, s.x - p.x) * 180 / Math.PI;
       let hedefA;
       if (yB) hedefA = d > 1 ? (yol ? yolNoktasi(yol, d).aci : gidis) : p.a;
@@ -581,7 +601,19 @@ function cizelgeKur() {
       // yola bakarken once yolun basindaki yone donulur, gerisi virajla birlikte
       const ilkA = yB && d > 1 ? (yol ? yolNoktasi(yol, 0).aci : gidis) : hedefA;
       const c = d > 1 ? (yB ? 1 : hizCarpani(gidis, p.a + fark / 2)) : 1;
-      const tLin = lineerSure(d, c), tl = yol ? Math.max(tLin, virajSuresi(yol, c)) : tLin;
+      const tLin = lineerSure(d, c);
+      // Otonomda volan hızlanırken şase komut rampası %70.
+      // Yalnız ilk hızlanma bölümünün spin ile çakıştığı süreyi hesaba kat.
+      const spinKalan = shooter ? Math.max(0, ayar.spin - (t - shooterT)) : 0;
+      const rampa = Math.min(tLin / 2, ayar.hiz / Math.max(1, ayar.ivme));
+      const rampaEk = 0.3 * Math.min(spinKalan, rampa / 0.7);
+      const dikGiris = !s.k && flowerDikHat(adimlar[i - 1], s);
+      let onceki = i - 1;
+      while (onceki >= 0 && adimlar[onceki].t === 'B') onceki--;
+      const dikCikis = !s.k && flowerDikHat(s, adimlar[onceki]);
+      const girisHizi = Math.min(240, Math.max(50, ayar.hiz));
+      const tl = dikGiris ? d / girisHizi + girisHizi / (2 * Math.max(50, ayar.ivme)) + girisHizi / (2 * 500)
+        : (yol ? Math.max(tLin, virajSuresi(yol, c)) : tLin) + rampaEk;
       const tr = Math.abs(aciFarki(ilkA, p.a)) / donus;
       let sure, donulen = fark;
       if (gecis) {
@@ -589,18 +621,27 @@ function cizelgeKur() {
         const V = Math.max(50, ayar.hiz * c), A = Math.max(50, ayar.ivme * c);
         sure = d > 1 ? Math.max(d / V, tl - V / (2 * A)) : 0;
         if (!yB && tr > sure && tr > 0) donulen = fark * sure / tr;
-      } else sure = (d > 1 || Math.abs(fark) > 0.5) ? Math.max(tl, tr) + ayar.otur : 0;
-      const son = { x: s.x, y: s.y, a: p.a + donulen };
+      } else if (dikCikis) {
+        const hiz = Math.min(550, Math.max(50, ayar.hiz));
+        sure = d / hiz + hiz / (2 * Math.max(50, ayar.ivme));
+      } else if (dikGiris) sure = tl;
+      else sure = (d > 1 || Math.abs(fark) > 0.5) ? Math.max(tl, tr) + ayar.otur : 0;
+      const oran = uzunluk > 0 ? d / uzunluk : 1;
+      const son = { x: p.x + (s.x - p.x) * oran, y: p.y + (s.y - p.y) * oran, a: p.a + donulen };
       const engel = yol ? yol.some((q, k) => k > 0 && yolEngelli(yol[k - 1], q)) : yolEngelli(p, son);
       if (engel) uyarilar.push(`${i + 1}. adim: yol hive yapisinin icinden geciyor (robot carpar). Arada bir nokta ekle.`);
       if (flower && flowerDuvarda(son)) uyarilar.push(`${i + 1}. adim: flower mek acik ve robotun arkasindan sahanin disina tasiyor (duvara carpar).`);
-      parca.push({ i, tip: 'G', t0: t, t1: t + sure, bas: { ...p }, son, d, tr: gecis ? Math.min(tr, sure) : tr, engel, c, gecis, yol, yB, gidis, tLin, tl });
+      parca.push({ i, tip: 'G', t0: t, t1: t + sure, bas: { ...p }, son, d, tr: gecis ? Math.min(tr, sure) : tr, engel, c, gecis, yol, yB, gidis, tLin, tl: dikCikis ? sure : tl });
       t += sure; p = son;
     } else if (s.t === 'A') {
       const ab = atisBolgesi(p.x, p.y);
       if (BAS.x <= 0 && !ab.ic) uyarilar.push(`${i + 1}. adim: atis hedef bolgenin disinda (girise ${Math.round(ab.r)} mm, ${Math.round(ab.a)} derece; hedef ${ATIS_HEDEF.rMin}-${ATIS_HEDEF.rMax} mm, ${ATIS_HEDEF.aMin}-${ATIS_HEDEF.aMax} derece, bolgenin kenarindan biraz iceride).`);
       const ayniHucre = parca.find(q => q.tip === 'A' && (q.son.y >= 0) === (p.y >= 0));
-      if (ayniHucre) uyarilar.push(`${i + 1}. adim: ${ayniHucre.i + 1}. adimla ayni hucreye (${p.y >= 0 ? 'ust' : 'alt'}) ikinci atis; her hucreye bir kez at.`);
+      if (ayniHucre) {
+        const toplama = adimlar.slice(ayniHucre.i + 1, i).some(a => a.t === 'I' && a.v);
+        const not = toplama ? 'Hücrenin atışa uygun olduğunu sahada kontrol et.' : 'Arada intake açma adımı yok.';
+        uyarilar.push(`${i + 1}. adım: ${ayniHucre.i + 1}. adımla aynı hücreye (${p.y >= 0 ? 'üst' : 'alt'}) tekrar atış. ${not}`);
+      }
       const fark = aciFarki(hiveAci(p.x, p.y), p.a), tr = Math.abs(fark) / donus;
       const spinKalan = shooter ? Math.max(0, ayar.spin - (t - shooterT)) : ayar.spin;
       const hazirlik = Math.max(tr + 0.15, spinKalan);
@@ -623,19 +664,35 @@ function cizelgeKur() {
       flower = s.v;
       if (flower && flowerDuvarda(p)) uyarilar.push(`${i + 1}. adim: flower mek bu konumda acilirsa duvara carpar.`);
       durumlar.push({ t, shooter, intake, flower });
-      parca.push({ i, tip: 'F', t0: t, t1: t + ayar.flower, bas: { ...p }, son: { ...p } });
-      t += ayar.flower;
+      const bekleme = s.paralel && adimlar[i + 1]?.t === 'G' ? 0 : ayar.flower;
+      parca.push({ i, tip: 'F', t0: t, t1: t + bekleme, bas: { ...p }, son: { ...p } });
+      t += bekleme;
     } else if (s.t === 'B') {
       parca.push({ i, tip: 'B', t0: t, t1: t + s.sn, bas: { ...p }, son: { ...p } });
       t += s.sn;
     }
   });
   if (t > 30) uyarilar.push(`Toplam ${t.toFixed(1)} sn: otonom 30 sn'ye sigmiyor.`);
-  return { parca, durumlar, toplam: t, son: p, uyarilar };
+  const sonuc = { parca, durumlar, toplam: t, son: p, uyarilar };
+  for (const adim of parca) {
+    if (adim.tip !== 'G' && adim.tip !== 'A') continue;
+    const sure = adim.t1 - adim.t0;
+    const adet = Math.max(1, Math.ceil(sure / 0.04));
+    for (let k = 0; k < adet; k++) {
+      const an = konumAn(adim.t0 + sure * k / adet, sonuc);
+      const [hx, hy] = yariGenislik(an.p.a);
+      if (Math.abs(an.p.x) + hx > YARI + 1 || Math.abs(an.p.y) + hy > YARI + 1
+          || (an.durum.flower && flowerDuvarda(an.p))) {
+        adim.engel = true;
+        uyarilar.push(`${adim.i + 1}. adim: hareket sirasinda robot veya Flower duvar sinirini asiyor.`);
+        break;
+      }
+    }
+  }
+  return sonuc;
 }
 
-function konumAn(t) {
-  const c = cizelge;
+function konumAn(t, c = cizelge) {
   let p = { ...BAS }, aktifParca = null;
   for (const s of c.parca) {
     if (t < s.t0) break;
@@ -839,7 +896,8 @@ function ciz() {
   // nokta isaretleri
   c.parca.forEach(p => {
     if (p.tip !== 'G' && p.tip !== 'A') return;
-    let [x, y] = ekrana(p.son.x, p.son.y);
+    const nokta = p.gecis ? adimlar[p.i] : p.son;
+    let [x, y] = ekrana(nokta.x, nokta.y);
     const r = W * 0.017, sec = p.i === secili;
     if (p.tip === 'A') { x += r * 2.2; y -= r * 2.2; }   // ayni yerdeki Git isaretinin ustune binmesin
     if (p.tip === 'G') {
@@ -924,6 +982,7 @@ function listeyiKur() {
       govde += `<input class="sayi" data-f="sn" type="number" step="0.5" min="0" value="${s.sn}"> sn${s.t === 'A' ? ' besle' : ''}`;
     } else {
       govde += `<select data-f="v"><option value="1"${s.v ? ' selected' : ''}>ac</option><option value="0"${s.v ? '' : ' selected'}>kapat</option></select>`;
+      if (s.t === 'F' && s.paralel && adimlar[i + 1]?.t === 'G') govde += ' Sonraki Git ile birlikte';
     }
     govde += `<span class="zaman" data-zaman="${i}"></span>`;
     el.innerHTML = `<span class="no" style="background:${RENK[s.t]}">${i + 1}</span><div class="govde">${govde}</div>
@@ -936,7 +995,11 @@ function listeyiKur() {
 function zamanlariYaz() {
   cizelge.parca.forEach(p => {
     const el = document.querySelector(`[data-zaman="${p.i}"]`);
-    if (el) el.textContent = p.t1 > p.t0 ? `${p.t0.toFixed(1)} - ${p.t1.toFixed(1)} sn` : `${p.t0.toFixed(1)} sn`;
+    if (el) {
+      const aralik = p.t1 > p.t0 ? `${p.t0.toFixed(1)} - ${p.t1.toFixed(1)} sn` : `${p.t0.toFixed(1)} sn`;
+      const donus = p.tr >= 0.05 ? ` · dönüş ${p.tr.toFixed(1)} sn` : '';
+      el.textContent = aralik + donus;
+    }
     const kutu = document.querySelector(`.adim[data-i="${p.i}"]`);
     if (kutu) kutu.classList.toggle('engel', !!p.engel);
   });
@@ -1018,7 +1081,8 @@ function neyeTiklandi(px, py) {
   let en = null, enD = r;
   cizelge.parca.forEach(p => {
     if (p.tip !== 'G') return;
-    const [x, y] = ekrana(p.son.x, p.son.y), d = Math.hypot(x - px, y - py);
+    const nokta = p.gecis ? adimlar[p.i] : p.son;
+    const [x, y] = ekrana(nokta.x, nokta.y), d = Math.hypot(x - px, y - py);
     if (d <= enD) { enD = d; en = p.i; }
   });
   if (en !== null) return en;
@@ -1156,6 +1220,19 @@ function yukle() {
     if (metin && !(d.surum >= 9)) metin = metin.replace('G,-1600,-1250,90;F,1;G,-1600,-1466,90;F,0;', 'G,-1600,-1250,90;F,1;G,-1600,-1466,90;G,-1600,-1250,90;F,0;');
     // Surum 10: Otonom 1 flower'a 3 cm daha yakin
     if (metin && !(d.surum >= 10)) metin = metin.replace('G,-1400,-610,0;B,2;', 'G,-1430,-610,0;B,2;');
+    if (i === 1 && !(d?.surum >= 11) && metin === ESKI_OTONOM2) metin = VARSAYILAN_PLANLAR[1];
+    if (i === 1 && !(d?.surum >= 12) && metin === PLANLAR_12[1].replace(/A,3\.5;/g, 'A,2.5;')) {
+      metin = VARSAYILAN_PLANLAR[1];
+    }
+    if (metin && d.surum < 13 && metin.replace('G,-1580,1097,0', 'G,-1580,1096.7,0') === PLANLAR_12[i]) {
+      metin = VARSAYILAN_PLANLAR[i];
+    }
+    if (i === 1 && metin === OTONOM2_13 && d.surum < 14) metin = VARSAYILAN_PLANLAR[1];
+    if (i === 1 && metin === OTONOM2_14 && d.surum < 15) metin = VARSAYILAN_PLANLAR[1];
+    if (i === 1 && metin === OTONOM2_15 && d.surum < 16) metin = VARSAYILAN_PLANLAR[1];
+    if (metin && d.surum < 17 && ((i === 0 && metin === OTONOM1_16) || (i === 1 && metin === OTONOM2_16))) {
+      metin = VARSAYILAN_PLANLAR[i];
+    }
     const okunan = metin ? planOku(metin) : null;
     // kayitli plan bossa (adimi yok) varsayilan gelsin (or. yeni Otonom 3)
     otonomlar.push(okunan && (okunan.adimlar.length || !VARSAYILAN_PLANLAR[i]) ? okunan : varsayilanOtonom(i));
@@ -1167,7 +1244,21 @@ function yukle() {
     } catch (e) { }
   }
   // eski (kalibre edilmemis) kayitli ayarlar yerine robot kayitlarina gore olanlar
-  if (d && d.ayar && d.ayarSurum >= AYAR_SURUMU) Object.assign(ayar, d.ayar);
+  if (d && d.ayar && d.ayarSurum >= 2) {
+    Object.assign(ayar, d.ayar);
+    if (d.ayarSurum < 5) {
+      if (ayar.hiz === 787.5) ayar.hiz = VARSAYILAN_AYAR.hiz;
+      if (ayar.otur === 1.2) ayar.otur = VARSAYILAN_AYAR.otur;
+    }
+    if (d.ayarSurum < 4) {
+      if (ayar.hiz === 700) ayar.hiz = VARSAYILAN_AYAR.hiz;
+      if (ayar.otur === 1.3) ayar.otur = VARSAYILAN_AYAR.otur;
+    }
+    if (d.ayarSurum < 3) {
+      if (ayar.spin === 2.5) ayar.spin = VARSAYILAN_AYAR.spin;
+      if (ayar.flower === 0.1) ayar.flower = VARSAYILAN_AYAR.flower;
+    }
+  }
   if (d && d.adres) $('adres').value = d.adres;
   mavi = !!(d && d.mavi);
   aktif = d && d.aktif >= 0 && d.aktif < OTONOM_SAYISI ? d.aktif : 0;
@@ -1253,6 +1344,8 @@ function boyutla() {
   ciz();
 }
 yukle();
+const planNo = Number(new URLSearchParams(location.search).get('plan'));
+if (Number.isInteger(planNo) && planNo >= 1 && planNo <= OTONOM_SAYISI) aktif = planNo - 1;
 ayarlariGoster();
 adimlar = otonomlar[aktif].adimlar; BAS = otonomlar[aktif].bas;
 cizelge = cizelgeKur();

@@ -117,7 +117,7 @@ public class PcKontrolSayfa {
             + "<label>Otonom 6 (Park)</label><input data-k='plan6' spellcheck='false' style='font-family:ui-monospace,Consolas,monospace'>"
             + "<label>Otonom 7 (X atis)</label><input data-k='plan7' spellcheck='false' style='font-family:ui-monospace,Consolas,monospace'></div>"
             + "<h2 style='margin:14px 0 8px'>Flower mek <span class='mut' style='font-weight:400;font-size:13px'>(servo: flowerMek, Control Hub servo port 0)</span></h2>"
-            + "<div class='grid'><div><label>Kapali aci (derece, 0-270; otonom bununla baslar)</label><input data-k='flk'></div>"
+            + "<div class='grid'><div><label>Kapali aci (derece, 15-115; otonom bununla baslar)</label><input data-k='flk'></div>"
             + "<div><label>Acilis acisi (kapalidan, derece; acik = kapali + bu)</label><input data-k='flo'></div>"
             + "<div><label>Hareket suresi (sn)</label><input data-k='fls'></div></div>"
             + "<div class='row' style='margin-top:10px'><button id='a_apply'>Uygula ve kaydet</button><span class='mut' id='a_info'></span></div>"

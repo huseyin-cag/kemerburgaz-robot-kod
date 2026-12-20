@@ -20,8 +20,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
  *   LT (basılı)       L2               ATEŞ (shooter açıksa): robot bulunduğu yarıdaki atış noktasına
  *                                      gider (hive karşısındaki duvar, arkası duvardan 5 cm), hive'a
  *                                      döner, ikisi de hızdayken feeder başlar, bırakınca durur.
- *                                      Feeder her topta hızı bekler: volan yavaşlayınca durur,
- *                                      hız toparlanınca sonraki topu verir.
+ *                                      Feeder her algılanan RPM düşüşünde 0,25 saniye ara verir.
  *                                      Yolda çubuğa dokunursan gitme iptal olur, yerinden nişan alır.
  *   LB                L1               intake aç / kapa
  *   Y / A             Üçgen / Çarpı    SADECE atış noktası test modunda: test RPM'i +50 / -50.
@@ -31,11 +30,10 @@ import com.qualcomm.robotcore.util.ElapsedTime;
  *   RT (basılı)       R2               shooter + feeder + intake ters (sıkışan topu çıkarır)
  *   X (basılı)        Kare             feeder elle çalışır (shooter hızına bakmaz)
  *   B                 Daire            flower mek aç / kapa (servo "flowerMek")
- *   D-pad yukarı      D-pad yukarı     açıyı sıfırla (robot sürücüden uzağa bakarken bas)
  *   Back              Share            TAM MANUEL mod aç / kapa: robot merkezli sürüş, 1. shooter
  *                                      sabit 2900 RPM (Atici.MANUEL_RPM), ateşte otomatik nişan ve
  *                                      atış noktasına gitme YOK. Tekrar basınca normale (saha merkezli) döner.
- *   D-pad aşağı       D-pad aşağı      konumu başlangıç noktasına sıfırla (robot oradayken)
+ *   D-pad aşağı       D-pad aşağı      dururken AprilTag ile konum ve açıyı güncelle
  *
  * Start/Options basılıyken A (çarpı) ve B (daire) yok sayılır: Driver Station kolu
  * Start+A / Start+B ile eşlerken robot tepki vermesin.
@@ -76,8 +74,7 @@ public abstract class GamepadTeleOp extends OpMode {
             + "  D-pad sag / sol: flower servosunu +5 / -5 derece kaydir (sifirlama)\n"
             + "  (shooter RPM'i gamepad'den degismez; Y/A sadece atis noktasi test modunda)\n"
             + "  RT/R2: ters (basili)   X/Kare: feeder (basili)   B/Daire: flower mek ac/kapa\n"
-            + "  D-pad yukari: aciyi sifirla (robot surucuden uzaga bakarken)\n"
-            + "  D-pad asagi: konumu baslangic noktasina sifirla (robot oradayken)\n"
+            + "  D-pad asagi: dururken AprilTag ile konum ve aciyi guncelle\n"
             + "  LT/L2: robot yarisindaki atis noktasina gider (duvardan 5 cm), hive'a doner, sonra atar\n"
             + "         (yolda cubuga dokunursan gitmez, yerinden atar; tusu birakinca durur)\n"
             + "  Back/Share: TAM MANUEL ac/kapa (robot merkezli, sabit 2900 RPM, otomatik nisan/gitme yok)\n"
@@ -114,6 +111,7 @@ public abstract class GamepadTeleOp extends OpMode {
     private boolean shooterAcik = false;
     /** Maç kaydı; START'ta başlar, STOP'ta özet yazılır (MacKaydi). */
     private MacKaydi kayit;
+    private LimelightKonum limelight;
 
     /** START'ta Pinpoint'e yazılan konum; tuttuğu doğrulanınca null olur. */
     private double[] hedefKonum;
@@ -143,11 +141,11 @@ public abstract class GamepadTeleOp extends OpMode {
         if (konumSayac.seconds() > KONUM_DOGRULAMA_SN) {
             konumDurumu = "!!! KONUM YAZILAMADI (" + konumKaynagi + ", Pinpoint: "
                     + robot.sase.pinpoint.getDeviceStatus() + "). Saha merkezli yon yanlis olabilir:"
-                    + " robot surucuden uzaga bakarken D-pad yukari ile aciyi sifirla !!!";
+                    + " dururken AprilTag'e bakip D-pad asagiya bas !!!";
             hedefKonum = null;
             return;
         }
-        if (konumYazmaSayac.seconds() > 0.15) {
+        if (!"Limelight".equals(konumKaynagi) && konumYazmaSayac.seconds() > 0.15) {
             robot.sase.konumYaz(hedefKonum[0], hedefKonum[1], hedefKonum[2]);
             konumYazmaSayac.reset();
         }
@@ -156,9 +154,10 @@ public abstract class GamepadTeleOp extends OpMode {
     @Override
     public void init() {
         robot = new RobotCekirdek(hardwareMap);
+        limelight = new LimelightKonum(hardwareMap);
         // Saha merkezli, normal modda başla (Back/Share ile tam manuel moda geçilir).
         robot.sahaMerkezliYap(true);
-        robot.ittifakAyarla(baslangicX, baslangicY, baslangicAci, surucuYonu);
+        robot.surucuYonuAyarla(surucuYonu);
         robot.atisHedefiAyarla(hedefX, hedefY);
         double[] son = OtonomTemel.yakinZamandakiSonKonum();
         if (son != null) {
@@ -186,6 +185,7 @@ public abstract class GamepadTeleOp extends OpMode {
         telemetry.addLine(initMesaji);
         telemetry.addData("Gamepad", gp);
         telemetry.addData("Pinpoint", robot.sase.pinpoint.getDeviceStatus());
+        telemetry.addData("Limelight", limelight.durum());
         telemetry.addLine(YARDIM);
         PcKontrol.durumYaz(ittifak + " TELEOP - INIT tamam, START bekleniyor.\n" + initMesaji + "\nGamepad: " + gp
                 + "\nPinpoint: " + robot.sase.pinpoint.getDeviceStatus() + "\n\n" + YARDIM);
@@ -229,6 +229,7 @@ public abstract class GamepadTeleOp extends OpMode {
         long pcYas = PcKontrol.pcGamepadYasiMs();
         boolean ekran = ekranSayac.milliseconds() >= EKRAN_ARALIGI_MS || ekranMetni.isEmpty();
         String hamKol = "";
+        boolean konumGuncelle;
 
         if (pcYas < PC_BIRAKMA_MS) {
             // ---- Bilgisayara takılı gamepad (sayfa üzerinden) ----
@@ -258,9 +259,8 @@ public abstract class GamepadTeleOp extends OpMode {
             }
             if (PcKontrol.gpBasildi(PcKontrol.GP_SAG)) g.flowerKaydir += 1;
             if (PcKontrol.gpBasildi(PcKontrol.GP_SOL)) g.flowerKaydir -= 1;
-            g.aciSifirla = PcKontrol.gpBasildi(PcKontrol.GP_YUKARI);
             g.sahaDegistir = PcKontrol.gpBasildi(PcKontrol.GP_SHARE);
-            g.konumSifirla = PcKontrol.gpBasildi(PcKontrol.GP_ASAGI);
+            konumGuncelle = PcKontrol.gpBasildi(PcKontrol.GP_ASAGI);
             g.sayfaKomutlari = true;
             if (ekran) {
                 hamKol = String.format("LX %+.2f  LY %+.2f  RX %+.2f  LT %.2f  RT %.2f  (son veri %d ms once)",
@@ -292,9 +292,8 @@ public abstract class GamepadTeleOp extends OpMode {
             }
             if (gamepad1.dpadRightWasPressed()) g.flowerKaydir += 1;
             if (gamepad1.dpadLeftWasPressed()) g.flowerKaydir -= 1;
-            g.aciSifirla = gamepad1.dpadUpWasPressed();
             g.sahaDegistir = gamepad1.backWasPressed() | gamepad1.shareWasPressed();
-            g.konumSifirla = gamepad1.dpadDownWasPressed();
+            konumGuncelle = gamepad1.dpadDownWasPressed();
             g.baglanti = true;
             g.sayfaKomutlari = false;
 
@@ -329,6 +328,19 @@ public abstract class GamepadTeleOp extends OpMode {
             g.donus = 0;
         }
 
+        if (konumGuncelle && g.baglanti) {
+            if (!cubuklarOrtada(lx, ly, rx) || g.ates || g.ters || g.feederManuel) {
+                konumDurumu = "Limelight: cubuklari ve atis tuslarini birak";
+            } else {
+                g.kameraKonumu = limelight.oku(robot.sase);
+                konumDurumu = "Limelight: " + limelight.durum();
+                if (g.kameraKonumu != null) {
+                    hedefKonum = g.kameraKonumu;
+                    konumKaynagi = "Limelight";
+                    konumSayac.reset();
+                }
+            }
+        }
         robot.dongu(dt, g);
         konumuDogrula();
         if (kayit != null) {
@@ -394,6 +406,7 @@ public abstract class GamepadTeleOp extends OpMode {
     @Override
     public void stop() {
         if (robot != null) robot.dur();
+        if (limelight != null) limelight.kapat();
         if (kayit != null) kayit.bitir();
         PcKontrol.pidAyarlariniGoster = false;
     }

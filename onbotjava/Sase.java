@@ -58,23 +58,54 @@ public class Sase {
     private final List<LynxModule> hublar;
     /** Sigorta incelemesi: bütün motorların ve hub'ların akımını kaydeder (AkimKaydi). */
     public final AkimKaydi akim;
-    /**
-     * Bütün tekerlek komutları bununla çarpılır (1 = tam güç). TeleOp'taki sigorta koruması
-     * (RobotCekirdek) toplam akım uzun süre yüksek kalınca düşürür; otonomda hep 1.
-     */
+    private static final double SIGORTA_KORUMA_A = 17.0;
+    private static final double SIGORTA_SUZGEC_SN = 2.0;
+    /** Ortalama sınırı her 1 A aşınca sürüş gücü bu kadar kısılır. */
+    private static final double SIGORTA_KAZANC = 0.08;
+    /** Koruma sürüşü bundan fazla kısmaz. */
+    private static final double EN_AZ_SURUS_ORANI = 0.5;
+    private double ortalamaAkim = 0;
+
+    private boolean akimGecerli;
     public double surusOrani = 1.0;
+
+    /** Otonomda tüm teker komutlarına uygulanan akım koruması. */
+    void akimKorumasiGuncelle(double dt) {
+        double toplam = akim.tazeToplamAkim();
+        akimGecerli = Double.isFinite(toplam);
+        if (!akimGecerli) return;
+        ortalamaAkim += (toplam - ortalamaAkim) * Math.min(1.0, dt / SIGORTA_SUZGEC_SN);
+        surusOrani = akimOrani(ortalamaAkim);
+    }
+
+    static double akimOrani(double ortalama) {
+        return Math.max(EN_AZ_SURUS_ORANI,
+                Math.min(1.0, 1.0 - (ortalama - SIGORTA_KORUMA_A) * SIGORTA_KAZANC));
+    }
+
+    String akimKorumaDurumu() {
+        if (!akimGecerli) return String.format("Akim verisi yok - son surus orani %.0f%%", surusOrani * 100);
+        return String.format("Akim koruma: %.0f sn ortalama %.1f A / %.0f A, surus %.0f%%",
+                SIGORTA_SUZGEC_SN, ortalamaAkim, SIGORTA_KORUMA_A, surusOrani * 100);
+    }
+
     /** Aktif shooter hedef devri beklerken şasenin güç artışına daha az pay verilir. */
     public boolean shooterHizBekliyor;
 
     // Bir tekerin ve dört tekerin toplam güç artışı için saniyelik sınırlar.
     static final double TEK_TEKER_ARTIS = 2.5;
     private static final double TOPLAM_TEKER_ARTIS = 6.0;
-    private static final double SHOOTER_RAMPA_ORANI = 0.6;
+    private final double shooterRampaOrani;
     private final double[] hedefGuc = new double[4];
     private final double[] rampaGucu = new double[4];
     private long sonTekerKomutNs;
 
     public Sase(HardwareMap hw) {
+        this(hw, false);
+    }
+
+    public Sase(HardwareMap hw, boolean otonom) {
+        shooterRampaOrani = otonom ? 0.70 : 0.60;
         solOn = hw.get(DcMotorEx.class, "leftFront");
         solArka = hw.get(DcMotorEx.class, "leftBack");
         sagOn = hw.get(DcMotorEx.class, "rightFront");
@@ -202,7 +233,7 @@ public class Sase {
         long simdi = System.nanoTime();
         double dt = sonTekerKomutNs == 0 ? 0.02 : Math.min(0.05, (simdi - sonTekerKomutNs) / 1e9);
         sonTekerKomutNs = simdi;
-        double rampaDt = shooterHizBekliyor ? dt * SHOOTER_RAMPA_ORANI : dt;
+        double rampaDt = shooterHizBekliyor ? dt * shooterRampaOrani : dt;
         tekerGucunuSinirla(rampaGucu, hedefGuc, rampaDt, artisSiniri);
         gucYaz(0, solOn, rampaGucu[0]);
         gucYaz(1, solArka, rampaGucu[1]);

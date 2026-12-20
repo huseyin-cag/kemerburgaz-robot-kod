@@ -336,8 +336,8 @@ public class Atici {
 
     /**
      * 1. shooter'ın (port 1) şu anki hedefi. Sıra: atış noktası testi açıksa test RPM'i;
-     * "maçta tabloyu kullan" açıksa ölçülen tablodan mesafeye göre lineer (AtisNoktaTesti);
-     * yoksa sayfadaki RPM (otonomda AtisTablosu'nun balistik mesafe ölçeklemesiyle).
+     * TeleOp'ta etkin ölçüm tablosu sabit nokta ayarından önce gelir. Otonomda sabit nokta
+     * ayarı önceliklidir. Diğer durumda sayfadaki RPM kullanılır (otonomda mesafeye ölçeklenir).
      */
     public double hedef1() {
         if (manuel) {
@@ -346,20 +346,21 @@ public class Atici {
         if (AtisNoktaTesti.testModu && AtisNoktaTesti.testRpm > 0) {
             return AtisNoktaTesti.testRpm;
         }
-        if (sabitNoktada()) {
+        double tablo = AtisNoktaTesti.kullanilacakRpm(atisMesafesi >= 0 ? atisMesafesi : canliMesafe);
+        if (sabitNoktaKullan(tablo)) {
             return PcKontrol.sabitNoktaRpm;
         }
-        double tablo = AtisNoktaTesti.kullanilacakRpm(atisMesafesi >= 0 ? atisMesafesi : canliMesafe);
         if (!Double.isNaN(tablo)) {
             return tablo;
         }
         return hedefRpm(PcKontrol.hedefRpm);
     }
 
-    /** Robot sabit atış noktasının mesafesinde mi (girişe 1195 mm ± pay). */
-    private boolean sabitNoktada() {
+    /** Sabit atış RPM'i, TeleOp'ta ölçüm tablosu değer üretmediğinde kullanılır. */
+    private boolean sabitNoktaKullan(double tabloRpm) {
         double d = atisMesafesi >= 0 ? atisMesafesi : canliMesafe;
         return !Double.isNaN(d) && PcKontrol.sabitNoktaRpm > 0
+                && (atisMesafesi >= 0 || Double.isNaN(tabloRpm))
                 && Math.abs(d - Saha.ATIS_MESAFESI_MM) <= PcKontrol.SABIT_NOKTA_PAYI_MM;
     }
 
@@ -372,10 +373,11 @@ public class Atici {
             return "ATIS NOKTASI TESTI (sayfadan / Y-A ile ayarlanir)";
         }
         double d = atisMesafesi >= 0 ? atisMesafesi : canliMesafe;
-        if (sabitNoktada()) {
+        double tablo = AtisNoktaTesti.kullanilacakRpm(d);
+        if (sabitNoktaKullan(tablo)) {
             return String.format("SABIT NOKTA (girise %.0f mm, %.0f RPM)", d, PcKontrol.sabitNoktaRpm);
         }
-        if (!Double.isNaN(AtisNoktaTesti.kullanilacakRpm(d))) {
+        if (!Double.isNaN(tablo)) {
             return String.format("TABLO (girise %.0f mm, lineer)", d);
         }
         return atisMesafesi >= 0 ? "sayfa x balistik carpan" : "sayfadaki hedef RPM";
@@ -417,6 +419,8 @@ public class Atici {
 
     private boolean sonNisanHazir = true;
     private boolean sonFeederManuel = false;
+    private static final long FEEDER_TOP_ARASI_NS = 250_000_000L;
+    private long feederAraBitisNs;
     private final IntakeKurtarma intakeKurtarma = new IntakeKurtarma();
     static final double INTAKE_KURTARMA_GERI_GUC = 0.55;
 
@@ -469,7 +473,7 @@ public class Atici {
 
     /**
      * @param nisanHazir robot hedefe döndü mü; feeder ancak shooter'lar hızdayken VE nişan
-     *                   hazırken başlar (başladıktan sonra tuş bırakılana kadar durmaz).
+     *                   hazırken başlar; otomatik beslemede top aralarında duraklar.
      */
     public void guncelle(double dt, boolean shooterIstek, boolean ates, boolean ters, boolean baglanti,
                          boolean nisanHazir) {
@@ -547,13 +551,25 @@ public class Atici {
                 if (!besliyor && hazir && nisanHazir) {
                     besliyor = true;   // atış başladı (nişan bir kez tuttu); tuş bırakılana kadar sürer
                 }
-                // 2026-12-06: bir kez hizalanıp (nişan + hız) besleme başlayınca feeder tuş
-                // bırakılana kadar DURMAZ; toplar arasında hızın toparlanması beklenmez.
                 boolean besle = besliyor && !beslemeBeklet;
+                long simdiNs = System.nanoTime();
+                boolean topArasi = feederAraBitisNs != 0 && feederAraBitisNs - simdiNs > 0;
                 if (besle) {
                     fGuc = PcKontrol.feederGucu;
-                    if (fGuc > 0) atisSay(hedefA, hedefB);
-                    else sayac.sifirla();
+                    if (fGuc > 0) {
+                        boolean dususte = sayac.dususte();
+                        // Arada yeni çukur arama; başlayan çukuru saymak için toparlanmayı izle.
+                        if (!topArasi || dususte || sonFeederManuel) {
+                            atisSay(hedefA, hedefB);
+                            if (!sonFeederManuel && !dususte && sayac.dususte()) {
+                                feederAraBitisNs = simdiNs + FEEDER_TOP_ARASI_NS;
+                                topArasi = true;
+                            }
+                        }
+                    } else {
+                        sayac.sifirla();
+                    }
+                    if (topArasi) fGuc = 0;
                     if (kurtarmaIzinli && !sonFeederManuel && iGuc > 0 && fGuc > 0) {
                         kurtarma = intakeKurtarma.guncelle(dt);
                         if (kurtarma == IntakeKurtarma.Asama.GERI) {
@@ -569,6 +585,7 @@ public class Atici {
                 }
                 durum = kurtarma == IntakeKurtarma.Asama.GERI ? "ATES - INTAKE KURTARMA: GERI"
                         : kurtarma == IntakeKurtarma.Asama.ILERI ? "ATES - INTAKE KURTARMA: ILERI"
+                        : besle && topArasi && !sonFeederManuel ? "ATES - TOP ARASI (0.25 sn)"
                         : besle ? "ATES - BESLIYOR (tusu birakinca durur)"
                         : besliyor ? "ATES - ITILDI: robot bolgeye / nisana donene kadar feeder bekliyor"
                         : (!hazir ? (NEKTAR_SHOOTER_KAPALI ? "ATES - SHOOTER HEDEF HIZI BEKLENIYOR"
@@ -576,6 +593,7 @@ public class Atici {
                         : "ATES - ROBOT HEDEFE DONUYOR");
             } else {
                 besliyor = false;
+                feederAraBitisNs = 0;
                 sayac.sifirla();
                 intakeKurtarma.sifirla();
                 durum = !hazir ? "HIZLANIYOR"
@@ -612,11 +630,15 @@ public class Atici {
     // Son dörtlü kayıtta ardışık dipler arasında en küçük yükseliş 41 RPM.
     // Tahmini top geçişi kurtarma zamanlayıcısını yeniler.
     static final class RpmCukuru {
-        private static final double MIN_DUSUS = 90;
+        private static final double MIN_DUSUS = 70;
         private static final double MIN_YUKSELIS = 35;
         private double tepe = Double.NaN;
         private double dip = Double.NaN;
         double sonDusus;
+
+        boolean dususte() {
+            return !Double.isNaN(dip);
+        }
 
         boolean guncelle(double rpm, double hedef) {
             if (hedef <= 0 || rpm <= 0) {
@@ -654,6 +676,7 @@ public class Atici {
     }
 
     private void kapat() {
+        feederAraBitisNs = 0;
         intakeKurtarma.sifirla();
         besliyor = false;
         hazirlaniyor = false;
@@ -663,6 +686,7 @@ public class Atici {
     }
 
     public void dur() {
+        feederAraBitisNs = 0;
         sayac.sifirla();
         intakeKurtarma.sifirla();
         shooterA.gucVer(0);

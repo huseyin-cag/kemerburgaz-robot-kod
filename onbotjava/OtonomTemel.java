@@ -55,6 +55,7 @@ public abstract class OtonomTemel extends LinearOpMode {
         boolean yolaBak;
         /** E,kx,ky: yol düz değil, (kx, ky) kontrol noktalı eğri. */
         boolean egri;
+        boolean paralelServo; // F,1,P veya F,0,P: sonraki Git ile birlikte
         double kx, ky;
         String metin;
     }
@@ -78,8 +79,10 @@ public abstract class OtonomTemel extends LinearOpMode {
     private Sase sase;
     private Atici atici;
     private FlowerMek flower;
+    private boolean baslangicKonumuDogrulandi;
+    private String flowerUyarisi = "";
     private String aticiHatasi = "";
-    private final HedefSurucu surucu = new HedefSurucu();
+    private final HedefSurucu surucu = new HedefSurucu(true);
     private final ElapsedTime dongu = new ElapsedTime();
     private final ElapsedTime mac = new ElapsedTime();
     private String asama = "Hazirlaniyor";
@@ -110,7 +113,10 @@ public abstract class OtonomTemel extends LinearOpMode {
     /** Ara nokta (ardından yine Git geliyor): tam oturmak gerekmez. */
     public static final double ARA_NOKTA_TOL_MM = 50, ARA_NOKTA_TOL_DERECE = 5;
     /** Atış / flower / bekleme / son nokta: TeleOp atış noktasıyla aynı (atışta nişan ayrıca düzeltir). */
-    public static final double DURAK_TOL_MM = 25, DURAK_TOL_DERECE = 2;
+    public static final double DURAK_TOL_MM = 25;
+    public static final double DURAK_TOL_DERECE = RobotCekirdek.ATIS_NOKTASI_TOLERANS_DERECE;
+    private static final double ATIS_TOL_MM = 30;
+    private long sonAkimNs;
     /**
      * Geçiş noktası (V,x,y): robot durmadan geçer; noktaya bu kadar yaklaşınca sıradaki noktaya
      * yönelir. Giderken sıradaki Git'in açısına döner (H ise oradan hive'a bakış).
@@ -141,7 +147,7 @@ public abstract class OtonomTemel extends LinearOpMode {
 
     @Override
     public void runOpMode() {
-        sase = new Sase(hardwareMap);
+        sase = new Sase(hardwareMap, true);
         if (sadeceSurus) {
             atici = null;
             aticiHatasi = "sadece surus modu";
@@ -154,8 +160,6 @@ public abstract class OtonomTemel extends LinearOpMode {
                 aticiHatasi = e.getMessage();
             }
             flower = new FlowerMek(hardwareMap);
-            // Her otonom flower KAPALI başlar: INIT'te servo kapalı açıya gider (açık = kapalı + açılış).
-            flower.kapat();
         }
         sase.sifirlaVeKalibreEt();
         PcKontrol.odoKomutAl();   // sayfadan kalmış eski komut varsa at
@@ -194,9 +198,19 @@ public abstract class OtonomTemel extends LinearOpMode {
         do {
             sleep(10);
             sensorGuncelle();
-        } while (opModeIsActive() && t.seconds() < 0.3 && Math.hypot(sase.getX() - bx, sase.getY() - by) > 20);
+            baslangicKonumuDogrulandi = sase.pinpointHazir()
+                    && Math.hypot(sase.getX() - bx, sase.getY() - by) <= 20
+                    && Math.abs(Math.IEEEremainder(sase.aciDerece() - b[2], 360)) <= DURAK_TOL_DERECE;
+        } while (opModeIsActive() && t.seconds() < 0.3 && !baslangicKonumuDogrulandi);
+        if (flower != null && opModeIsActive()) {
+            boolean acikti = flower.acik();
+            if (flowerAyarla("START ", false) && acikti && flower.var()) {
+                bekle("Flower mek KAPANIYOR", PcKontrol.flowerSure);
+            }
+        }
 
         // ---------- Plan ----------
+        adimlar:
         for (int i = 0; i < plan.size() && opModeIsActive(); i++) {
             Adim a = plan.get(i);
             String no = (i + 1) + "/" + plan.size() + " ";
@@ -215,10 +229,50 @@ public abstract class OtonomTemel extends LinearOpMode {
                     if (Double.isInfinite(a.aci)) aci = hedefeAci(x, y);
                     else if (Double.isNaN(a.aci)) aci = sase.aciDerece();
                     else aci = a.aci + (cevir ? 180 : 0);
-                    boolean ara = araNokta(i);
-                    git(no + "Git (" + Math.round(x) + ", " + Math.round(y) + ")" + (ara ? " ara" : ""), x, y, aci,
-                            ara ? ARA_NOKTA_TOL_MM : DURAK_TOL_MM, ara ? ARA_NOKTA_TOL_DERECE : DURAK_TOL_DERECE,
-                            a, a.yolaBak);
+                    int onceki = i - 1;
+                    while (onceki >= 0 && plan.get(onceki).tur == 'B') onceki--;
+                    Adim giris = onceki >= 0 ? plan.get(onceki) : null;
+                    if (giris != null && giris.tur == 'G' && !a.egri && !a.yolaBak
+                            && Double.isFinite(a.aci) && a.aci == giris.aci
+                            && Saha.flowerGirisHatti(a.a, a.b, giris.a, giris.b, a.aci)) {
+                        if (!flowerDikSur(x, y, aci, true)) {
+                            flowerUyarisi = no + "FLOWER CIKISI DURDU: konum / aci / zaman";
+                            kayit.olay(sase, atici, "FLOWER_CIKIS_HATASI");
+                            break adimlar;
+                        }
+                        kayit.olay(sase, atici, "FLOWER_CIKIS_TAMAM");
+                        break;
+                    }
+                    Adim sonraki = sonrakiNokta(i, false);
+                    boolean hizala = i + 1 < plan.size() && plan.get(i + 1) == sonraki
+                            && sonraki.tur == 'G' && !sonraki.egri
+                            && !a.yolaBak && Double.isFinite(a.aci) && a.aci == sonraki.aci
+                            && Saha.flowerGirisHatti(a.a, a.b, sonraki.a, sonraki.b, a.aci);
+                    if (hizala) {
+                        git(no + "Flower hizalama", x, y, aci, 15, 2, a, false);
+                        sensorGuncelle();
+                        if (!sase.pinpointHazir() || !Saha.flowerHizali(sase.getX(), sase.getY(),
+                                sase.aciDerece(), x, y, aci)) {
+                            flowerUyarisi = no + "FLOWER HIZALAMA BASARISIZ - ROTA DURDU";
+                            kayit.olay(sase, atici, "FLOWER_HIZALAMA_HATASI");
+                            break adimlar;
+                        }
+                        double nx = cevir ? -sonraki.a : sonraki.a;
+                        double ny = cevir ? -sonraki.b : sonraki.b;
+                        if (!flowerDikSur(nx, ny, aci, false)) {
+                            flowerUyarisi = no + "FLOWER GIRISI DURDU: konum / aci / zaman";
+                            kayit.olay(sase, atici, "FLOWER_GIRIS_HATASI");
+                            break adimlar;
+                        }
+                        i++; // İkinci Git adımı düz girişle tamamlandı.
+                    } else {
+                        char sonrakiTur = sonrakiDurakTuru(i);
+                        boolean ara = sonrakiTur == 'G' || sonrakiTur == 'V';
+                        double tolerans = sonrakiTur == 'A' ? ATIS_TOL_MM : DURAK_TOL_MM;
+                        git(no + "Git (" + Math.round(x) + ", " + Math.round(y) + ")" + (ara ? " ara" : ""), x, y, aci,
+                                ara ? ARA_NOKTA_TOL_MM : tolerans, ara ? ARA_NOKTA_TOL_DERECE : DURAK_TOL_DERECE,
+                                a, a.yolaBak);
+                    }
                     break;
                 }
                 case 'V': {
@@ -262,13 +316,15 @@ public abstract class OtonomTemel extends LinearOpMode {
                         atici.intakeAcKapa();
                     }
                     break;
-                case 'F':
-                    flower.ayarla(a.a >= 0.5);
-                    kayit.olay(sase, atici, a.a >= 0.5 ? "FLOWER_ACIK" : "FLOWER_KAPALI");
-                    // Servo yerine gitsin; yoksa beklemeye gerek yok.
-                    bekle(no + "Flower mek " + (a.a >= 0.5 ? "ACILIYOR" : "KAPANIYOR"),
-                            flower.var() ? PcKontrol.flowerSure : 0);
+                case 'F': {
+                    boolean ac = a.a >= 0.5;
+                    boolean paralel = a.paralelServo && i + 1 < plan.size() && plan.get(i + 1).tur == 'G';
+                    if (flowerAyarla(no, ac) && !paralel) {
+                        bekle(no + "Flower mek " + (ac ? "ACILIYOR" : "KAPANIYOR"),
+                                flower.var() ? PcKontrol.flowerSure : 0);
+                    }
                     break;
+                }
                 case 'B':
                     bekle(no + String.format("Bekle %.1f sn", a.a), a.a);
                     break;
@@ -292,9 +348,29 @@ public abstract class OtonomTemel extends LinearOpMode {
         }
     }
 
+    private boolean flowerAyarla(String adim, boolean ac) {
+        if (!ac) {
+            sensorGuncelle();
+            boolean konumHazir = baslangicKonumuDogrulandi && sase.pinpointHazir();
+            if (!konumHazir || Saha.flowerKapatmaEngeli(sase.getX(), sase.getY(), sase.aciDerece())) {
+                flowerUyarisi = adim + "FLOWER KAPATMA ATLANDI ("
+                        + (konumHazir ? "Flower / Garden bolgesi" : "konum dogrulanamadi") + ")";
+                kayit.olay(sase, atici, "FLOWER_KAPATMA_ENGELLENDI");
+                return false;
+            }
+        }
+        flower.ayarla(ac);
+        kayit.olay(sase, atici, ac ? "FLOWER_ACIK" : "FLOWER_KAPALI");
+        return true;
+    }
+
     /** sase.guncelle() + Pinpoint'in en son ne zaman hazır olduğunu takip eder. */
     private void sensorGuncelle() {
         sase.guncelle();
+        long simdi = System.nanoTime();
+        double sure = sonAkimNs == 0 ? 0 : Math.min(0.1, (simdi - sonAkimNs) / 1e9);
+        sonAkimNs = simdi;
+        sase.akimKorumasiGuncelle(sure);
         if (sase.pinpointHazir()) {
             pinpointSayac.reset();
         }
@@ -374,6 +450,7 @@ public abstract class OtonomTemel extends LinearOpMode {
                     }
                 } else if ((a.tur == 'A' || a.tur == 'B' || a.tur == 'S' || a.tur == 'I' || a.tur == 'F') && v.length >= 2) {
                     a.a = Double.parseDouble(v[1]);
+                    a.paralelServo = a.tur == 'F' && v.length >= 3 && v[2].trim().equalsIgnoreCase("P");
                     if (a.tur == 'A' || a.tur == 'B') a.a = Math.max(0, Math.min(30, a.a));
                 } else {
                     hatalar.append(" [").append(s).append(']');
@@ -397,14 +474,13 @@ public abstract class OtonomTemel extends LinearOpMode {
         cevir = mavi != planMavide;
     }
 
-    /** i. adımdan sonraki ilk gerçek adım yine Git mi (shooter / intake aç-kapa anlık, atlanır)? */
-    private boolean araNokta(int i) {
+    /** Shooter ve intake komutları bekleme gerektirmez. */
+    private char sonrakiDurakTuru(int i) {
         for (int k = i + 1; k < plan.size(); k++) {
-            char t = plan.get(k).tur;
-            if (t == 'S' || t == 'I') continue;
-            return t == 'G' || t == 'V';
+            char tur = plan.get(k).tur;
+            if (tur != 'S' && tur != 'I') return tur;
         }
-        return false;
+        return '-';
     }
 
     /**
@@ -481,6 +557,37 @@ public abstract class OtonomTemel extends LinearOpMode {
             rapor();
         }
         surucu.iptal(sase, "IPTAL: otonom durdu");
+    }
+
+    /** Girişte geri, çıkışta ileri. Mekanizma kurtulana kadar yan hareket ve dönüş yok. */
+    private boolean flowerDikSur(double x, double y, double aci, boolean cikis) {
+        double yon = cikis ? 1 : -1;
+        double cos = Math.cos(Math.toRadians(aci)), sin = Math.sin(Math.toRadians(aci));
+        ElapsedTime sure = new ElapsedTime();
+        asama = cikis ? "Flower dik cikis" : "Flower dik giris";
+        dongu.reset();
+        try {
+            while (opModeIsActive() && sure.seconds() < 1.8) {
+                sensorGuncelle();
+                double dx = sase.getX() - x, dy = sase.getY() - y;
+                double kalan = -yon * (dx * cos + dy * sin);
+                double yan = dy * cos - dx * sin;
+                double hata = Math.IEEEremainder(sase.aciDerece() - aci, 360);
+                if (!sase.pinpointHazir() || !(Math.abs(yan) <= 25 && Math.abs(hata) <= 3
+                        && kalan >= (cikis ? -65 : -15) && kalan <= 225)) return false;
+                if (kalan <= (cikis ? 0 : 10)) {
+                    return !cikis || !Saha.flowerKapatmaEngeli(sase.getX(), sase.getY(), sase.aciDerece());
+                }
+                double hiz = cikis ? 550 : Math.min(240, Math.sqrt(2 * 500 * kalan));
+                sase.shooterHizBekliyor = shooterAcik && atici != null && atici.hedefHiziBekliyor();
+                sase.surRobot(yon * hiz / HedefSurucu.GUC_BASINA_HIZ_MM_SN, 0, 0, PcKontrol.odoIvme);
+                aticiGuncelle(dt());
+                rapor();
+            }
+            return false;
+        } finally {
+            sase.dur();
+        }
     }
 
     private void bekle(String ad, double sn) {
@@ -721,10 +828,12 @@ public abstract class OtonomTemel extends LinearOpMode {
         }
         if (flower != null) {
             sb.append(flower.durumMetni()).append('\n');
+            if (!flowerUyarisi.isEmpty()) sb.append(flowerUyarisi).append('\n');
         }
         if (kayit != null) {
             sb.append(kayit.durumSatiri()).append('\n');
         }
+        sb.append(sase.akimKorumaDurumu()).append('\n');
         sb.append(sase.akim.durumSatiri()).append('\n');
         sb.append('\n').append(surucu.sonuc());
         String metin = sb.toString();

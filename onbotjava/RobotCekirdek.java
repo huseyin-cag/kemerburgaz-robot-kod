@@ -17,7 +17,9 @@ public class RobotCekirdek {
         /** Feeder'ı elle çalıştır (basılı tutulduğu sürece; shooter hızına bakmaz). */
         public boolean feederManuel;
         /** Bu döngüde bir kez basıldı mı (aç/kapa tuşları). */
-        public boolean intakeDegistir, sahaDegistir, aciSifirla, konumSifirla;
+        public boolean intakeDegistir, sahaDegistir, aciSifirla;
+        /** Onaylanan Limelight saha pozu (X mm, Y mm, açı derece). */
+        public double[] kameraKonumu;
         /** Flower mek aç / kapa (bir kez basıldı). */
         public boolean flowerDegistir;
         /** İki shooter birlikte / sadece 1. shooter (port 1) / sadece 2. shooter (port 0). */
@@ -107,18 +109,13 @@ public class RobotCekirdek {
         return manuelMod;
     }
 
-    // İttifak ayarları (Red/Blue TeleOp). Varsayılan: başlangıç (0,0,0), sürücü yönü 0.
-    private double baslangicX = 0, baslangicY = 0, baslangicAci = 0;
     private double surucuYonu = 0;
 
     /**
      * @param surucuYonuDerece sürücünün sahaya baktığı yön; saha merkezli sürüşte "ileri" bu
      *                         yöndür ve "açıyı sıfırla" robotun açısını bu değere ayarlar.
      */
-    public void ittifakAyarla(double xMm, double yMm, double aciDerece, double surucuYonuDerece) {
-        baslangicX = xMm;
-        baslangicY = yMm;
-        baslangicAci = aciDerece;
+    public void surucuYonuAyarla(double surucuYonuDerece) {
         surucuYonu = surucuYonuDerece;
     }
 
@@ -180,7 +177,7 @@ public class RobotCekirdek {
      * Robot durup bunun 2 katı içinde kalırsa da varmış sayılır (HedefSurucu.noktayaGitGevsek).
      */
     private static final double ATIS_NOKTASI_TOLERANS_MM = 25;
-    private static final double ATIS_NOKTASI_TOLERANS_DERECE = 3;
+    static final double ATIS_NOKTASI_TOLERANS_DERECE = 3;
     /**
      * Atış noktası testinde (sayfadan tıklanan nokta) varış hata payı. Tabloya robotun varınca
      * ölçülen gerçek uzaklığı yazıldığı için tam isabet gerekmez; açıyı ateşte nişan düzeltir.
@@ -206,11 +203,6 @@ public class RobotCekirdek {
         hedefVar = true;
     }
 
-    /** Pinpoint konumunu ittifakın başlangıç noktasına yazar. */
-    public void baslangicKonumunuYaz() {
-        sase.konumYaz(baslangicX, baslangicY, baslangicAci);
-    }
-
     public void dongu(double dt, Girdi g) {
         sase.guncelle();
 
@@ -218,12 +210,6 @@ public class RobotCekirdek {
             // Robot sürücüden uzağa bakarken basılır: açı = sürücü yönü.
             sase.aciYaz(surucuYonu);
             mesajYaz(String.format("Aci %.0f derece yapildi (robotun baktigi yon artik ileri)", surucuYonu));
-        }
-        if (g.konumSifirla) {
-            oto.iptal(sase, "IPTAL: konum sifirlandi");
-            baslangicKonumunuYaz();
-            mesajYaz(String.format("Konum baslangic noktasina sifirlandi (X %.0f, Y %.0f, aci %.0f)",
-                    baslangicX, baslangicY, baslangicAci));
         }
         if (g.sahaDegistir) {
             // Back / Share: TAM MANUEL mod <-> normal (saha merkezli, otomatik nişan / gitme)
@@ -304,6 +290,12 @@ public class RobotCekirdek {
             beklemeKilidiniBirak();
         }
 
+        if (g.kameraKonumu != null) {
+            oto.iptal(sase, "IPTAL: Limelight konumu guncellendi");
+            atisaGidiyor = false;
+            sase.konumYaz(g.kameraKonumu[0], g.kameraKonumu[1], g.kameraKonumu[2]);
+        }
+
         boolean surucuGirdisi = g.ileri != 0 || g.yan != 0 || g.donus != 0;
 
         // ---------- Ateşe basınca atış noktasına git ----------
@@ -378,7 +370,7 @@ public class RobotCekirdek {
 
         // ---------- Şase ----------
         if (!g.baglanti || oto.aktif() || nisanAktif || manuelMod || !sase.pinpointHazir()
-                || g.aciSifirla || g.konumSifirla || g.sahaDegistir) {
+                || g.aciSifirla || g.kameraKonumu != null || g.sahaDegistir) {
             beklemeKilidiniBirak();
         }
         if (!g.baglanti) {
@@ -438,7 +430,8 @@ public class RobotCekirdek {
             // (RPM canlı mesafeye göre); bölgeden çıktıysa ya da nişan bozulduysa feeder bekler.
             atisBolgesinde = !hedefVar || !sase.pinpointHazir()
                     || Saha.atisBolgesinde(sase.getX(), sase.getY(), hedefX, hedefY, ustYari);
-            atici.beslemeBeklet = kilitAktif && (!atisBolgesinde
+            boolean macBolgesiDisinda = !AtisNoktaTesti.testModu && !atisBolgesinde;
+            atici.beslemeBeklet = kilitAktif && (macBolgesiDisinda
                     || Math.abs(nisanHatasi) > 2 * PcKontrol.nisanTolerans);
             atici.guncelle(dt, g.shooter, g.ates, g.ters, g.baglanti, nisanHazir, g.feederManuel);
         }
@@ -534,7 +527,7 @@ public class RobotCekirdek {
                 sb.append("           ").append(HucreNisan.ozet(hn)).append('\n');
                 sb.append(kilitAktif
                         ? String.format("Kilit    : AKTIF (%.0f, %.0f), itilme %.0f mm, %s%s\n", kilitX, kilitY, kilitKayma,
-                                atisBolgesinde ? "BOLGEDE" : "BOLGE DISINDA",
+                                AtisNoktaTesti.testModu ? "TEST MODU" : atisBolgesinde ? "BOLGEDE" : "BOLGE DISINDA",
                                 atici != null && atici.beslemeBeklet ? "  -> FEEDER BEKLIYOR" : "")
                         : "Kilit    : yok (sol cubuga dokunuluyor ya da kilit kapali)\n");
             } else {
