@@ -79,6 +79,8 @@ public class Atici {
         final String cfg;
         final DcMotorEx motor;
         final boolean enkoderTers;
+        /** Son filtresiz enkoder ölçümü, Dört Top Testi telemetrisi için. */
+        double hamRpm;
         double rpm, guc;
         double integral, oncekiRpm;
         double p, i, d, f;
@@ -91,9 +93,9 @@ public class Atici {
         }
 
         void olc() {
-            double ham = motor.getVelocity() / SHOOTER_TIK_PER_TUR * 60.0;
-            if (enkoderTers) ham = -ham;
-            rpm += (ham - rpm) * 0.5;
+            hamRpm = motor.getVelocity() / SHOOTER_TIK_PER_TUR * 60.0;
+            if (enkoderTers) hamRpm = -hamRpm;
+            rpm += (hamRpm - rpm) * 0.5;
         }
 
         /** güç = (kF*hedef + kP*hata + kI*∫hata + kD*türev) * 12V / akü */
