@@ -192,8 +192,35 @@ public final class AtisTest {
         PcKontrol.odoFren = eski;
     }
 
+    private static int rampaMs(double akim) {
+        double[] guc = new double[4], hedef = {1, 1, 1, 1};
+        int ms = 0;
+        while (guc[0] < .999999 && ms < 2000) {
+            boolean akici = Sase.akiciSurus(guc, hedef, akim, ms >= 200 ? 300 : 0);
+            Sase.tekerGucunuSinirla(guc, hedef, .02, 2.5, akici);
+            ms += 20;
+        }
+        return ms;
+    }
+
+    private static void rampa() {
+        double[] g = {.5,.5,.5,.5}, h = {1,1,1,1};
+        assert !Sase.akiciSurus(g, h, 9, 0);
+        assert !Sase.akiciSurus(g, h, 0, 400);
+        assert !Sase.akiciSurus(g, h, 14, 400);
+        assert !Sase.akiciSurus(g, h, Double.NaN, 400);
+        assert Sase.akiciSurus(g, h, 9, 400);
+        h[0] = -1;
+        assert !Sase.akiciSurus(g, h, 9, 400);
+        Sase.tekerGucunuSinirla(g, h, .02, 2.5, false);
+        assert g[0] < 0 && g[0] >= -.05;
+        assert rampaMs(17) == 680 && rampaMs(Double.NaN) == 680;
+        assert rampaMs(9) == 480;
+    }
+
     public static void main(String[] args) {
         if (!AtisTest.class.desiredAssertionStatus()) throw new IllegalStateException("java -ea");
+        rampa();
         kontrol();
         geometri();
         nisan();

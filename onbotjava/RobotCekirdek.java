@@ -450,9 +450,9 @@ public class RobotCekirdek {
                 double donus = nisanAktif ? nisanDonus : g.donus;
                 double artisSiniri = teleOpArtisSiniri(g.ileri, g.yan, nisanAktif ? 0 : g.donus);
                 if (sahaMerkezli && sase.pinpointHazir()) {
-                    sase.surSaha(g.ileri, g.yan, donus, Math.toRadians(surucuYonu), artisSiniri);
+                    sase.surSaha(g.ileri, g.yan, donus, Math.toRadians(surucuYonu), artisSiniri, !nisanAktif);
                 } else {
-                    sase.surRobot(g.ileri, g.yan, donus, artisSiniri);
+                    sase.surRobot(g.ileri, g.yan, donus, artisSiniri, !nisanAktif);
                 }
             }
         }

@@ -190,10 +190,14 @@ public class AkimKaydi {
      * Otonom şase akım koruması kullanır.
      */
     double tazeToplamAkim() {
+        return tazeToplamAkim(TAZE_MS);
+    }
+
+    double tazeToplamAkim(long enEskiMs) {
         if (!ACIK || kapatIstegi || hublar.isEmpty()) return Double.NaN;
         long simdi = System.currentTimeMillis();
         for (int i = 0; i < hubAkim.length; i++) {
-            if (!Double.isFinite(hubAkim[i]) || simdi - hubMs[i] > TAZE_MS) return Double.NaN;
+            if (!Double.isFinite(hubAkim[i]) || simdi < hubMs[i] || simdi - hubMs[i] > enEskiMs) return Double.NaN;
         }
         return toplamAkim();
     }
