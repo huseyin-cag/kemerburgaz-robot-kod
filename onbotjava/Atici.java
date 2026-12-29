@@ -60,18 +60,6 @@ public class Atici {
      */
     public static final boolean NEKTAR_SHOOTER_KAPALI = true;
 
-    // Akım sınırı (yumuşak kalkış). 2026-12-05: shooter'lar hızlanırken aküdeki 20 A ana sigorta
-    // 2 kez attı. Duran motora tam güç verilince neredeyse kilitli rotor akımı çeker (~9 A); hız
-    // arttıkça motorun ürettiği zıt gerilim akımı kendiliğinden düşürür. Bu yüzden güç,
-    //   akım ~ (güç x akü - KE x rpm) / R  <=  PcKontrol.shooterAkimSiniri
-    // olacak şekilde sınırlanır: düşük hızda kısılır, hız arttıkça sınır kalkar.
-    // Motor: goBILDA 5203 6000 RPM 1:1 (12 V'ta kilitli 9,2 A, boşta 6000 rpm, 0,25 A).
-    /** Motor sargı direnci (ohm) = 12 V / 9,2 A. */
-    public static final double MOTOR_DIRENC_OHM = 12.0 / 9.2;
-    /** Zıt gerilim sabiti (V / rpm) = (12 V - 0,25 A x R) / 6000 rpm. */
-    public static final double MOTOR_KE_V_RPM = (12.0 - 0.25 * MOTOR_DIRENC_OHM) / 6000.0;
-    // ----------------------------------------
-
     /** Bir shooter motoru ve onun hız kontrolü. */
     static final class Volan {
         final String ad;
@@ -115,27 +103,13 @@ public class Atici {
             i = PcKontrol.kI * integral;
             d = PcKontrol.kD * turev;
             double g = (f + p + i + d) * NOMINAL_VOLT / volt;
-            // Akım sınırı: bu hızda en fazla shooterAkimSiniri amper çekecek güç.
-            akimSinirli = false;
-            if (PcKontrol.shooterAkimSiniri > 0) {
-                double enFazla = (MOTOR_KE_V_RPM * Math.max(0, rpm)
-                        + PcKontrol.shooterAkimSiniri * MOTOR_DIRENC_OHM) / volt;
-                if (g > enFazla) {
-                    g = enFazla;
-                    akimSinirli = true;
-                }
-            }
             return Math.max(0, Math.min(1, g));   // volan frenlenmez
         }
-
-        /** Son pidf'te güç akım sınırına takıldı mı (yumuşak kalkış sürüyor). */
-        boolean akimSinirli;
 
         void sifirla() {
             integral = 0;
             oncekiRpm = 0;
             p = i = d = f = 0;
-            akimSinirli = false;
         }
 
         /** Motora son gönderilen güç (NaN: henüz gönderilmedi). */
@@ -175,6 +149,8 @@ public class Atici {
     private String durum = "KAPALI";
     private double volt = 12;
     private boolean besliyor;          // kesintisiz seri izni, nişan kaybında sıfırlanır
+
+    double feederGucu() { return feederYazilan; }
 
     String beslemeDurumu() {
         return sonFeederManuel ? "ELLE" : durum;
@@ -276,6 +252,11 @@ public class Atici {
      * ya da nişandan çıktı). Geri gelince kendiliğinden devam eder.
      */
     public volatile boolean beslemeBeklet = false;
+    boolean hareketliAtis;
+
+    static boolean hareketRpmUygun(double rpm, double hedef) {
+        return hedef > 0 && Math.abs(rpm - hedef) <= HucreNisan.HIZ_HATA_ORANI * hedef;
+    }
 
     /** Ateşte feeder beslemeye başladı mı (otonom, atış süresini buradan sayar). */
     public boolean besliyor() {
@@ -429,8 +410,8 @@ public class Atici {
 
     static final class IntakeKurtarma {
         private static final double TOP_ARASI_SN = 0.50;
-        private static final double GECIKME_TOLERANSI_SN = 0.20;
-        private static final double GERI_SN = 0.12;
+        private static final double GECIKME_TOLERANSI_SN = 0.30;
+        private static final double GERI_SN = 0.15;
         private static final double ILERI_SN = 0.50;
         private static final int MAX_DENEME = 3;
         enum Asama { NORMAL, GERI, ILERI }
@@ -548,7 +529,9 @@ public class Atici {
             if (ates) {
                 // İlk top ve nişan kaybından sonraki yeni seri için RPM doğrula.
                 // Sayacın 70/35 RPM eşikleri yalnızca sayım içindir.
-                besliyor = beslemeIzni(besliyor, hazir, nisanHazir, beslemeBeklet);
+                boolean hizUygun = !hareketliAtis || (hareketRpmUygun(shooterA.rpm, hedefA)
+                        && (NEKTAR_SHOOTER_KAPALI || hareketRpmUygun(shooterB.rpm, hedefB)));
+                besliyor = beslemeIzni(besliyor, hazir, nisanHazir && hizUygun, beslemeBeklet);
                 if (besliyor) {
                     fGuc = PcKontrol.feederGucu;
                     if (fGuc > 0) atisSay(hedefA, hedefB);
@@ -557,7 +540,7 @@ public class Atici {
                         kurtarma = intakeKurtarma.guncelle(dt);
                         if (kurtarma == IntakeKurtarma.Asama.GERI) {
                             iGuc = -Math.min(iGuc, INTAKE_KURTARMA_GERI_GUC);
-                            // Sıkışma darbesi yalnız intake üzerinde, feeder kesintisiz.
+                            fGuc = 0;   // Sadece kurtarma darbesinde, seri izni korunur.
                         }
                     } else {
                         intakeKurtarma.beklet();
@@ -572,6 +555,7 @@ public class Atici {
                         : kurtarma == IntakeKurtarma.Asama.ILERI ? "ATES - INTAKE KURTARMA: ILERI"
                         : besliyor ? "ATES - KESINTISIZ BESLIYOR"
                         : beslemeBeklet ? "ATES - BOLGE DISINDA"
+                        : !hizUygun ? "ATES - HAREKETLI RPM BEKLENIYOR"
                         : (!hazir ? (NEKTAR_SHOOTER_KAPALI ? "ATES - SHOOTER HEDEF HIZI BEKLENIYOR"
                                 : "ATES - IKI SHOOTER DA HEDEF HIZI BEKLENIYOR")
                         : "ATES - NISAN / KONUM BEKLENIYOR");
@@ -736,9 +720,8 @@ public class Atici {
     }
 
     private void volanSatiri(StringBuilder sb, Volan v, double hedef, double kF) {
-        sb.append(String.format("%s : hedef %.0f  olculen %.0f RPM  guc %.2f  %.1f A%s\n",
-                v.ad, hedef, v.rpm, v.guc, akim(v.cfg, v.motor),
-                v.akimSinirli ? String.format("  (yumusak kalkis: en fazla %.0f A)", PcKontrol.shooterAkimSiniri) : ""));
+        sb.append(String.format("%s : hedef %.0f  olculen %.0f RPM  guc %.2f  %.1f A\n",
+                v.ad, hedef, v.rpm, v.guc, akim(v.cfg, v.motor)));
         if (kF > 0 && hedef > 0) {
             // kF = 12 V'ta 1 RPM için güç -> tam güçte (1.0) bu aküyle ulaşılabilecek yaklaşık hız
             double enFazlaRpm = (volt / NOMINAL_VOLT) / kF;

@@ -628,10 +628,9 @@ public abstract class OtonomTemel extends LinearOpMode {
         sensorGuncelle();
         double x = sase.getX(), y = sase.getY();
         boolean konumVar = sase.pinpointHazir();
-        if (konumVar) {
-            // RPM, robotun gerçekte durduğu yerin hücre girişine uzaklığına göre (AtisTablosu).
-            atici.atisMesafesiAyarla(girisMesafesi(x, y));
-        }
+        boolean icNoktaDenendi = false;
+        double hx = mavi ? Saha.BLUE_HEDEF_X : Saha.RED_HEDEF_X;
+        double hy = mavi ? Saha.BLUE_HEDEF_Y : Saha.RED_HEDEF_Y;
         ElapsedTime toplam = new ElapsedTime();
         ElapsedTime besleme = new ElapsedTime();
         boolean basladi = false;
@@ -647,14 +646,28 @@ public abstract class OtonomTemel extends LinearOpMode {
                     x = sase.getX();
                     y = sase.getY();
                     konumVar = true;
-                    atici.atisMesafesiAyarla(girisMesafesi(x, y));
                     nisan.sifirla();
                 }
-                konumuTut(x, y, Math.toRadians(hedefeAci(sase.getX(), sase.getY())), dt);
+                double rx = sase.getX(), ry = sase.getY();
+                HucreNisan.Nokta nokta = nisanNoktasi(rx, ry);
+                if (!icNoktaDenendi && baslangicKonumuDogrulandi && !nokta.aralikVar()
+                        && Math.hypot(x - rx, y - ry) < 25) {
+                    icNoktaDenendi = true;
+                    double[] ic = Saha.icAtisNoktasi(rx, ry, hx, hy, ustYari, flower.acik());
+                    if (ic != null) {
+                        x = ic[0];
+                        y = ic[1];
+                        kayit.olay(sase, atici, "IC_ATIS_NOKTASI");
+                    }
+                }
+                atici.atisMesafesiAyarla(girisMesafesi(rx, ry));
+                konumuTut(x, y, Math.toRadians(hedefeAci(rx, ry)), dt);
+                atici.hareketliAtis = nisan.hareketli;
             } else {
                 // Eski konumla nişan alma veya besleme yapma.
                 sase.dur();
                 konumVar = false;
+                nisan.sifirla();
                 nisanHazir = false;
             }
             atici.guncelle(dt, true, true, false, true, nisanHazir);
@@ -708,7 +721,9 @@ public abstract class OtonomTemel extends LinearOpMode {
         double vh = sase.pinpoint.getHeadingVelocity(UnnormalizedAngleUnit.DEGREES);
         double w = nisan.guncelle(nisanNoktasi(sase.getX(), sase.getY()), Math.toDegrees(hata),
                 llAcik ? kameraGirdi.llHata : Double.NaN, kameraGirdi.llHazir,
-                Math.hypot(vx, vy), vh, dt, TUTMA_GUC);
+                aciRad, vx, vy, true, vh, dt, TUTMA_GUC);
+        if (nisan.hareketli || Math.hypot(x - sase.getX(), y - sase.getY()) > 25) nisan.cikisBolgesi(sase.getX(), sase.getY(), vx, vy,
+                mavi ? Saha.BLUE_HEDEF_X : Saha.RED_HEDEF_X, mavi ? Saha.BLUE_HEDEF_Y : Saha.RED_HEDEF_Y, ustYari);
         nisanHatasi = nisan.hata;
         nisanHazir = nisan.hazir;
         sase.surRobot(ileri, -sola, -w);   // surRobot: yan sağa (+), dönüş saat yönünde (+)

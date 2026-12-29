@@ -73,6 +73,10 @@ public class HucreNisan {
         // İşaret DonusPid ile aynı: hedef yönü eksi gerçek yön, sola pozitif.
         public double minHata = Double.NaN, maxHata = Double.NaN;
 
+        // Hareket hesabı için son izdüşüm. Her satır {yanal normal, dik normal, kalan mm}.
+        double[][] kenarlar;
+        double ucusSn, inisSin, uzaklik;
+
         public boolean aralikVar() {
             return girebilir && Double.isFinite(minHata) && Double.isFinite(maxHata)
                     && minHata <= 0 && maxHata >= 0 && minHata < maxHata;
@@ -86,6 +90,8 @@ public class HucreNisan {
             Nokta n = new Nokta();
             n.x = x; n.y = y; n.z = z;
             n.agizX = agizX; n.agizV = agizV;
+            n.kenarlar = kenarlar; // Hesap bittikten sonra değişmez.
+            n.ucusSn = ucusSn; n.inisSin = inisSin; n.uzaklik = uzaklik;
             n.minHata = minHata; n.maxHata = maxHata;
             n.payMm = payMm; n.guven = guven; n.girebilir = girebilir;
             return n;
@@ -152,6 +158,9 @@ public class HucreNisan {
             double min = n.minHata;
             n.minHata = -n.maxHata;
             n.maxHata = -min;
+            if (n.kenarlar != null) {
+                for (double[] kenar : n.kenarlar) kenar[0] = -kenar[0];
+            }
         }
         n.x += hx;
         n.y = ust ? hy + n.y : hy - n.y;
@@ -233,7 +242,11 @@ public class HucreNisan {
             // Hata kutusu yarı boyları
             double A = L * Math.tan(tol) + YANAL_EK_MM;
             double B = 2 * HIZ_HATA_ORANI * k * 1000.0 * Math.cos(g);
-            double[] c = enGuvenli(W, A, Math.max(1, Math.abs(B)));
+            n = new Nokta();
+            n.ucusSn = s / vh;
+            n.inisSin = Math.sin(g);
+            n.uzaklik = L;
+            double[] c = enGuvenli(W, A, Math.max(1, Math.abs(B)), n);
             if (c == null) return null;
             // Pencere noktasını topun yönünde ağız yüzeyine taşı
             double[] Q = {c[0] * p[0] + c[1] * q[0], c[0] * p[1] + c[1] * q[1], c[0] * p[2] + c[1] * q[2]};
@@ -241,7 +254,6 @@ public class HucreNisan {
                     + normal[2] * (Q[2] - taban[2])) / dot(normal, V);
             double X = Q[0] + t * V[0], Z = Q[2] + t * V[2];
             double yeniA = X, yeniV = (Z - TABAN_YUKSEKLIK_MM) / Math.sin(e);
-            n = new Nokta();
             n.agizX = yeniA;
             n.agizV = yeniV;
             double[] S = agizNoktasi(yeniA, yeniV);
@@ -267,7 +279,7 @@ public class HucreNisan {
      * (k katı) top yarıçapı kadar daraltılmış pencereye sığdığı nokta; eşitlikte bölgenin ortası.
      * @return {x, y, k, pay (mm), en az ve en çok yanal kayma (mm)} ya da null
      */
-    private static double[] enGuvenli(double[][] W, double A, double B) {
+    private static double[] enGuvenli(double[][] W, double A, double B, Nokta sonuc) {
         int n = W.length;
         double alan = 0;
         for (int i = 0; i < n; i++) {
@@ -307,6 +319,7 @@ public class HucreNisan {
         double kk = enK - Math.max(0.05, 0.1 * Math.abs(enK));
         double[] c = bolgeMerkezi(m, gg, h, kk, W);
         if (c == null) return null;
+        sonuc.kenarlar = new double[n][3];
         double alt = Double.NEGATIVE_INFINITY, ust = Double.POSITIVE_INFINITY;
         double pay = Double.POSITIVE_INFINITY, kNokta = Double.POSITIVE_INFINITY;
         for (int t = 0; t < n; t++) {
@@ -315,6 +328,9 @@ public class HucreNisan {
             // Açısal hata burada ölçülen değişken, A içindeki açıyı ikinci kez düşme.
             double mx = m[t][0];
             double kalan = bos - Math.abs(mx) * YANAL_EK_MM - Math.abs(m[t][1]) * B;
+            sonuc.kenarlar[t][0] = mx;
+            sonuc.kenarlar[t][1] = m[t][1];
+            sonuc.kenarlar[t][2] = kalan;
             if (mx > 1e-9) ust = Math.min(ust, kalan / mx);
             else if (mx < -1e-9) alt = Math.max(alt, kalan / mx);
             else if (kalan < 0) alt = ust = Double.NaN;

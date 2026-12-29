@@ -98,7 +98,7 @@ public class DortTopTesti extends OpMode {
                 birakti != 0 ? "Son toparlanma kaydi" : "Volan acik | Sabitlenince X basili tut";
         out.write((n++) + "," + t + "," + dt + "," + v.hamRpm + "," + v.rpm + "," + ref
                 + "," + v.p + "," + v.i + "," + v.d + "," + v.f + "," + v.yazilan
-                + "," + (ver ? fg : 0) + "," + (ver ? ig : 0) + "," + volt + "," + (v.akimSinirli ? 1 : 0) + "\n");
+                + "," + (ver ? fg : 0) + "," + (ver ? ig : 0) + "," + volt + ",0\n");
     }
 
     private void dur() {

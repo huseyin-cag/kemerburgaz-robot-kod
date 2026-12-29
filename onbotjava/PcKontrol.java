@@ -151,12 +151,6 @@ public class PcKontrol {
     public static volatile double intakeGucu = 0.8;
     /** Feeder'ın beslerken çalıştığı güç (0..1). */
     public static volatile double feederGucu = 0.8;
-    /**
-     * Shooter başına akım sınırı (A), hızlanırken (yumuşak kalkış, Atici). 2026-12-05: hızlanmada
-     * 20 A ana sigorta attı. 6 A: tepe akım ~9 A yerine 6 A, hızlanma ~0,15-0,35 sn uzar.
-     * 0 = sınır yok.
-     */
-    public static volatile double shooterAkimSiniri = 6.0;
 
     // ==================================================================
     // Odometri / otonom sürüş PID ayarları (PC Odometri Testi)
@@ -585,7 +579,6 @@ public class PcKontrol {
             p.setProperty("toparlanmaSuresi", String.valueOf(toparlanmaSuresi));
             p.setProperty("intakeGucu", String.valueOf(intakeGucu));
             p.setProperty("feederGucu", String.valueOf(feederGucu));
-            p.setProperty("shooterAkimSiniri", String.valueOf(shooterAkimSiniri));
             p.setProperty("odoKp", String.valueOf(odoKp));
             p.setProperty("odoKd", String.valueOf(odoKd));
             p.setProperty("odoKs", String.valueOf(odoKs));
@@ -669,7 +662,6 @@ public class PcKontrol {
                 intakeGucu = oku(p, "intakeGucu", oku(p, "beslemeIntakeGucu", intakeGucu));
                 feederGucu = oku(p, "feederGucu", feederGucu);
             }
-            shooterAkimSiniri = oku(p, "shooterAkimSiniri", shooterAkimSiniri);
             odoKp = oku(p, "odoKp", odoKp);
             odoKd = oku(p, "odoKd", odoKd);
             odoKs = oku(p, "odoKs", odoKs);
@@ -1009,7 +1001,6 @@ public class PcKontrol {
         if (q.containsKey("ts")) toparlanmaSuresi = sinirla(sayi(q.get("ts"), toparlanmaSuresi), 0, 10);
         if (q.containsKey("ig")) intakeGucu = sinirla(sayi(q.get("ig"), intakeGucu), 0, 1);
         if (q.containsKey("fg")) feederGucu = sinirla(sayi(q.get("fg"), feederGucu), 0, 1);
-        if (q.containsKey("sa")) shooterAkimSiniri = sinirla(sayi(q.get("sa"), shooterAkimSiniri), 0, 15);
         if (q.containsKey("okp")) odoKp = sinirla(sayi(q.get("okp"), odoKp), 0, 0.05);
         if (q.containsKey("okd")) odoKd = sinirla(sayi(q.get("okd"), odoKd), 0, 0.01);
         if (q.containsKey("oks")) odoKs = sinirla(sayi(q.get("oks"), odoKs), 0, 0.3);
@@ -1172,7 +1163,6 @@ public class PcKontrol {
                 .append(",\"ts\":").append(sayiJs(toparlanmaSuresi))
                 .append(",\"ig\":").append(sayiJs(intakeGucu))
                 .append(",\"fg\":").append(sayiJs(feederGucu))
-                .append(",\"sa\":").append(sayiJs(shooterAkimSiniri))
                 .append(",\"okp\":").append(sayiJs(odoKp))
                 .append(",\"okd\":").append(sayiJs(odoKd))
                 .append(",\"oks\":").append(sayiJs(odoKs))

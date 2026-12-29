@@ -16,7 +16,7 @@ public final class AtisTest {
         HucreNisan.Nokta capraz = nokta(1350, 40, true);
         assert capraz.sigar(3.2) && !capraz.sigar(-3.2);
         assert capraz.kopya().sigar(3.2);
-        int sayi = 0;
+        int sayi = 0, kurtarilan = 0;
         for (int m = 1145; m <= 1550; m += 5) {
             for (int a = -45; a <= 45; a++) {
                 HucreNisan.Nokta u = nokta(m, a, true), v = nokta(m, a, false);
@@ -27,9 +27,36 @@ public final class AtisTest {
                     assert u.sigar(u.minHata) && u.sigar(u.maxHata);
                     assert !u.sigar(u.minHata - 0.001) && !u.sigar(u.maxHata + 0.001);
                 }
+                if (!u.aralikVar()) {
+                    for (boolean ust : new boolean[]{false, true}) {
+                        for (boolean flower : new boolean[]{false, true}) {
+                            double hx = ust ? Saha.BLUE_HEDEF_X : Saha.RED_HEDEF_X;
+                            double x = hx + m * Math.sin(Math.toRadians(a));
+                            double y = (ust ? 1 : -1) * (Saha.HUCRE_GIRIS_Y + m * Math.cos(Math.toRadians(a)));
+                            double[] ic = Saha.icAtisNoktasi(x, y, hx, 0, ust, flower);
+                            assert ic != null : m + " / " + a + " flower " + flower;
+                            assert Math.hypot(x - ic[0], y - ic[1]) <= 350;
+                            assert Saha.atisBolgesinde(ic[0], ic[1], hx, 0, ust);
+                            HucreNisan.Nokta hedef = HucreNisan.hesapla(ic[0], ic[1], hx, 0, ust);
+                            assert hedef.sigar(1.5) && hedef.sigar(-1.5);
+                            // Gevşek varış sınırının içindeki örnekler de geçerli kalmalı.
+                            for (int q = 0; q < 8; q++) {
+                                double ax = ic[0] + 50 * Math.cos(q * Math.PI / 4);
+                                double ay = ic[1] + 50 * Math.sin(q * Math.PI / 4);
+                                assert Saha.atisBolgesinde(ax, ay, hx, 0, ust);
+                                assert HucreNisan.hesapla(ax, ay, hx, 0, ust).aralikVar();
+                            }
+                            kurtarilan++;
+                        }
+                    }
+                }
                 sayi++;
             }
         }
+        assert Saha.icAtisNoktasi(0, 0, 0, 0, true, false) == null;
+        assert Saha.icAtisNoktasi(0, 400, 0, 0, true, false) == null;
+        assert kurtarilan > 0;
+        System.out.println("Ic nokta secimi: " + kurtarilan);
         HucreNisan h = new HucreNisan();
         HucreNisan.Nokta n = h.nokta(0, 1600, 0, 0, true);
         assert h.nokta(10, 1600, 0, 0, true) == n;
@@ -46,17 +73,72 @@ public final class AtisTest {
         HucreNisan.Nokta n = nokta(1350, 0, true);
         NisanKontrol k = new NisanKontrol();
         double yok = Double.NaN;
-        assert k.guncelle(n, 9, yok, false, 0, 0, .02, 1) > 0 && !k.hazir;
-        assert k.guncelle(n, -9, yok, false, 0, 0, .02, 1) < 0 && !k.hazir;
-        assert k.guncelle(n, 4, yok, false, 0, 0, .02, 1) == 0 && k.hazir;
-        assert k.guncelle(n, 4, 2, false, 0, 0, .02, 1) == 0 && !k.hazir;
-        assert k.guncelle(n, 4, 2, true, 0, 0, .02, 1) == 0 && k.hazir;
-        assert k.guncelle(n, 0, 4, false, 0, 0, .02, 1) > 0 && !k.hazir;
-        assert k.guncelle(n, 7, -2, true, 0, 0, .02, 1) == 0 && !k.hazir;
-        assert k.guncelle(n, 0, yok, false, 80, 0, .02, 1) == 0 && !k.hazir;
-        assert k.guncelle(n, 0, yok, false, 0, 12, .02, 1) <= 0 && !k.hazir;
-        assert k.guncelle(n, yok, yok, false, 0, 0, .02, 1) == 0 && !k.hazir;
-        assert k.guncelle(nokta(1145, 45, true), 0, yok, false, 0, 0, .02, 1) == 0 && !k.hazir;
+        assert k.guncelle(n, 9, yok, false, 0, 0, 0, false, 0, .02, 1) > 0 && !k.hazir;
+        assert k.guncelle(n, -9, yok, false, 0, 0, 0, false, 0, .02, 1) < 0 && !k.hazir;
+        assert k.guncelle(n, 4, yok, false, 0, 0, 0, false, 0, .02, 1) == 0 && k.hazir;
+        assert k.guncelle(n, 4, 2, false, 0, 0, 0, false, 0, .02, 1) == 0 && !k.hazir;
+        assert k.guncelle(n, 4, 2, true, 0, 0, 0, false, 0, .02, 1) == 0 && k.hazir;
+        assert k.guncelle(n, 0, 4, false, 0, 0, 0, false, 0, .02, 1) > 0 && !k.hazir;
+        assert k.guncelle(n, 7, -2, true, 0, 0, 0, false, 0, .02, 1) == 0 && !k.hazir;
+        assert k.guncelle(n, 0, yok, false, 0, 80, 0, false, 0, .02, 1) == 0 && !k.hazir;
+        assert k.guncelle(n, 0, yok, false, 0, 0, 0, false, 12, .02, 1) <= 0 && !k.hazir;
+        assert k.guncelle(n, yok, yok, false, 0, 0, 0, false, 0, .02, 1) == 0 && !k.hazir;
+        assert k.guncelle(nokta(1145, 45, true), 0, yok, false, 0, 0, 0, false, 0, .02, 1) == 0 && !k.hazir;
+    }
+
+    private static void hareket() {
+        HucreNisan.Nokta n = nokta(1350, 0, true);
+        NisanKontrol k = new NisanKontrol();
+        double yok = Double.NaN, yon = -Math.PI / 2;
+        // Önceki örnek olmadan hareketli beslemeye izin verme.
+        k.guncelle(n, 0, yok, false, yon, 200, 0, true, 0, .02, 1);
+        assert !k.hazir;
+        // +X bu açıdan sola sürükler. Biraz sağa dönülmeli.
+        double w = k.guncelle(n, 0, yok, false, yon, 200, 0, true, 0, .02, 1);
+        assert w < 0 && !k.hazir;
+        double merkez = (k.min + k.max) / 2;
+        assert merkez > 0;
+        k.guncelle(n, merkez, yok, false, yon, 200, 0, true, 0, .02, 1);
+        assert k.hazir && k.hareketli;
+        k.cikisBolgesi(0, Saha.HUCRE_GIRIS_Y + 1350, 200, 0, 0, 0, true);
+        assert k.hazir;
+        k.cikisBolgesi(0, Saha.HUCRE_GIRIS_Y + 1545, 0, 200, 0, 0, true);
+        assert !k.hazir;
+        k.guncelle(n, merkez, 0, false, yon, 200, 0, true, 0, .02, 1);
+        assert !k.hazir;
+        k.guncelle(n, merkez, yok, false, yon, 200, 0, false, 0, .02, 1);
+        assert !k.hazir;
+        for (int i = 0; i < 2; i++) {
+            k.guncelle(n, 0, yok, false, yon, 0, 301, true, 0, .02, 1);
+            assert !k.hazir;
+        }
+        k.guncelle(n, 0, yok, false, yon, 0, -100, true, 0, .02, 1);
+        assert !k.hazir;
+        k.guncelle(n, 0, yok, false, yon, 0, -100, true, 0, .02, 1);
+        assert k.hazir;
+        k.guncelle(n, 0, yok, false, yon, 0, -100, true, 11, .02, 1);
+        assert !k.hazir;
+        assert Atici.hareketRpmUygun(2830, 2900) && !Atici.hareketRpmUygun(2800, 2900);
+        assert !Atici.hareketRpmUygun(0, 0);
+        HucreNisan.Nokta alt = nokta(1350, 0, false);
+        k.sifirla();
+        for (int i = 0; i < 2; i++)
+            k.guncelle(alt, -merkez, yok, false, -yon, 200, 0, true, 0, .02, 1);
+        assert k.hazir && k.max < 0;
+    }
+
+    private static void kurtarmaVeMotor() {
+        Atici.IntakeKurtarma k = new Atici.IntakeKurtarma();
+        assert k.guncelle(.75) == Atici.IntakeKurtarma.Asama.NORMAL;
+        assert k.guncelle(.06) == Atici.IntakeKurtarma.Asama.GERI;
+        assert k.guncelle(.14) == Atici.IntakeKurtarma.Asama.GERI;
+        assert k.guncelle(.02) == Atici.IntakeKurtarma.Asama.ILERI;
+        k.sifirla();
+        assert k.guncelle(.01) == Atici.IntakeKurtarma.Asama.NORMAL;
+        assert OtoAyarShooter.DUSUS_RPM == 70;
+        Atici.Volan v = new Atici.Volan("test", "test", null, false);
+        assert v.pidf(2900, .02, 12, PcKontrol.kF) == 1;
+        assert v.pidf(2900, .02, 11, PcKontrol.kF) == 1;
     }
 
     private static void seri() {
@@ -84,6 +166,8 @@ public final class AtisTest {
         geometri();
         nisan();
         seri();
+        hareket();
+        kurtarmaVeMotor();
         System.out.println("Nisan, kamera, hareket ve kesintisiz dort top: OK");
     }
 }

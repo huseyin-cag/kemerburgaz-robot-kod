@@ -18,22 +18,22 @@ import java.util.List;
  *   1) kF ölçümü: shooter sabit güçlerde (hedef RPM'in %85 / %100 / %115'i civarı) döndürülür,
  *      oturduğu hız okunur, güç-hız doğrusu çizilip hedef RPM için kF hesaplanır.
  *   2) kP / kI araması: her denemede volan hedefte tutulur (dalgalanma ölçülür), sonra motor
- *      kısa süre frenlenip hız ~250 RPM düşürülür (top atışının etkisi gibi) ve hedefe dönüş süresi,
+ *      kısa süre frenlenip hız ~70 RPM düşürülür (top atışının etkisi gibi) ve hedefe dönüş süresi,
  *      aşma ölçülür. OtoArama en düşük maliyeti veren kP / kI'yı arar.
  *   3) Son karşılaştırma: eski ve yeni ayarlar sırayla 2'şer kez daha denenir. Yeni ayar belirgin
  *      şekilde iyiyse PcKontrol'e yazılır ve kaydedilir (PC sayfasında da görünür); değilse eski
  *      ayarlar kalır. STOP'a basılırsa hiçbir şey değişmez.
  * Ayrıntılı günlük: /sdcard/FIRST/oto_ayar_shooter.txt
  *
- * Kontrol yasası Atici.Volan.pidf ile aynıdır (12 V normalizasyon, I bölgesi, akım sınırı).
+ * Kontrol yasası Atici.Volan.pidf ile aynıdır (12 V normalizasyon, I bölgesi, 0..1 güç).
  */
 @TeleOp(name = "Oto Ayar - Shooter PID", group = "Ayar")
 public class OtoAyarShooter extends LinearOpMode {
 
-    /** Atış etkisi için hedeften bu kadar RPM düşürülür. */
-    private static final double DUSUS_RPM = 250;
+    /** Atış etkisi için fren öncesi ölçümden hedeflenen düşüş. */
+    static final double DUSUS_RPM = 70;
     private static final double BASARISIZ = 1000;
-    /** Hedef hıza bu kadar yakın kalınca "toparlandı" sayılır (PcKontrol.hazirTolerans ile aynı fikir). */
+    /** Toparlanma bandında kesintisiz kalınması gereken süre. */
     private static final double TOPARLANMA_SURESI_TUT = 0.2;
     private static final double TOPARLANMA_EN_FAZLA = 3.0;
     private static final int DENEME_HAKKI = 18;
@@ -75,15 +75,6 @@ public class OtoAyarShooter extends LinearOpMode {
             double turev = oncekiRpm == 0 ? 0 : -(rpm - oncekiRpm) / dt;
             oncekiRpm = rpm;
             double g = (kF * hedef + kP * hata + kI * integral + kD * turev) * Atici.NOMINAL_VOLT / volt;
-            return akimSinirla(g);
-        }
-
-        double akimSinirla(double g) {
-            if (PcKontrol.shooterAkimSiniri > 0) {
-                double enFazla = (Atici.MOTOR_KE_V_RPM * Math.max(0, rpm)
-                        + PcKontrol.shooterAkimSiniri * Atici.MOTOR_DIRENC_OHM) / volt;
-                g = Math.min(g, enFazla);
-            }
             return Math.max(0, Math.min(1, g));
         }
 
@@ -101,6 +92,7 @@ public class OtoAyarShooter extends LinearOpMode {
     private final ElapsedTime ekranSayac = new ElapsedTime();
     private String asama = "";
     private OtoArama arama;
+    private final StringBuilder darbeler = new StringBuilder();
     private final StringBuilder rapor = new StringBuilder();
     private double hedef;
 
@@ -248,10 +240,10 @@ public class OtoAyarShooter extends LinearOpMode {
         dongu.reset();
         while (opModeIsActive()) {
             olc();
-            double guc = v.akimSinirla(u * Atici.NOMINAL_VOLT / volt);
+            double guc = Math.max(0, Math.min(1, u * Atici.NOMINAL_VOLT / volt));
             v.motor.setPower(guc);
             double s = t.seconds();
-            // Akım sınırı ve 0..1 kırpmasından sonra motora gönderilen komutu 12 V'a çevir.
+            // 0..1 kırpmasından sonra motora gönderilen komutu 12 V'a çevir.
             gecmis.add(new double[]{s, v.rpm, guc * volt / Atici.NOMINAL_VOLT});
             if (s > 1.0 && v.rpm < 100 && u > 0.2) {
                 rapor.append(v.ad + ": guc verildi ama donmuyor / enkoder okunmuyor. Durduruldu.\n");
@@ -287,7 +279,7 @@ public class OtoAyarShooter extends LinearOpMode {
     // ---------------- Bir deneme ----------------
 
     /**
-     * Verilen kazançlarla: hedefe otur, 1 sn tut (dalgalanma), 2 kez ~250 RPM düşür ve toparlan.
+     * Verilen kazançlarla: hedefe otur, 1 sn tut (dalgalanma), 2 kez ~70 RPM düşür ve toparlan.
      * Maliyet (küçük = iyi) = ortalama toparlanma süresi (sn) + 0.004 x en büyük aşma (RPM)
      *                         + 0.01 x tutarken standart sapma (RPM) + 0.005 x ortalama hata (RPM).
      * Birden çok shooter varsa toplanır. Durdurulursa NaN.
@@ -333,16 +325,21 @@ public class OtoAyarShooter extends LinearOpMode {
             // İki kez atış etkisi
             double toparlanma = 0, asma = 0;
             for (int k = 0; k < 2; k++) {
-                // Fren: hız DUSUS_RPM düşene kadar (en çok 0.4 sn)
+                // Fren öncesi ölçüme göre düşüş. Başlangıçta zaten yavaşsa deneme geçersiz.
+                if (Math.abs(v.rpm - hedef) > 30) return BASARISIZ;
+                double baslangicRpm = v.rpm;
+                double dipHedefi = baslangicRpm - DUSUS_RPM;
                 v.motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
                 t.reset();
-                while (opModeIsActive() && v.rpm > hedef - DUSUS_RPM && t.seconds() < 0.4) {
+                while (opModeIsActive() && v.rpm > dipHedefi && t.seconds() < 0.4) {
                     adim(kP, kI, kD, vi);   // bu volan frenlenir, diğerleri PID'de
                 }
                 v.motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
                 if (!opModeIsActive()) return Double.NaN;
-                if (v.rpm > hedef - DUSUS_RPM) return BASARISIZ;
-                // Toparlanma
+                if (v.rpm > dipHedefi) return BASARISIZ;
+                // 70 RPM düşüş 50 RPM hazır bandına çok yakın. En az yarısını geri kazan.
+                double enDusuk = v.rpm;
+                double bant = Math.min(PcKontrol.hazirTolerans, DUSUS_RPM / 2);
                 t.reset();
                 ElapsedTime icinde = new ElapsedTime();
                 boolean ic = false;
@@ -350,7 +347,8 @@ public class OtoAyarShooter extends LinearOpMode {
                 while (opModeIsActive() && t.seconds() < TOPARLANMA_EN_FAZLA) {
                     adim(kP, kI, kD, -1);
                     asma = Math.max(asma, v.rpm - hedef);
-                    boolean simdi = Math.abs(v.rpm - hedef) <= PcKontrol.hazirTolerans;
+                    enDusuk = Math.min(enDusuk, v.rpm);
+                    boolean simdi = Math.abs(v.rpm - hedef) <= bant && v.rpm >= baslangicRpm - DUSUS_RPM / 2;
                     if (simdi && !ic) icinde.reset();
                     ic = simdi;
                     if (ic && icinde.seconds() >= TOPARLANMA_SURESI_TUT) {
@@ -365,6 +363,9 @@ public class OtoAyarShooter extends LinearOpMode {
                     adim(kP, kI, kD, -1);
                     asma = Math.max(asma, v.rpm - hedef);
                 }
+                darbeler.append(String.format("%s kP %.5f kI %.5f dusus %.1f RPM toparlanma %s%n",
+                        v.ad, kP, kI, baslangicRpm - enDusuk,
+                        sure > TOPARLANMA_EN_FAZLA ? "zaman asimi" : String.format("%.3f sn", sure)));
                 toparlanma += sure;
             }
             maliyet += toparlanma / 2 + 0.004 * Math.max(0, asma) + 0.01 * std + 0.005 * Math.abs(ort);
@@ -444,6 +445,7 @@ public class OtoAyarShooter extends LinearOpMode {
             FileWriter w = new FileWriter("/sdcard/FIRST/oto_ayar_shooter.txt", true);
             w.write("==== " + new java.util.Date() + String.format("  hedef %.0f RPM\n", hedef));
             w.write(rapor.toString());
+            w.write(darbeler.toString());
             if (arama != null) w.write(arama.gunluk());
             w.write('\n');
             w.close();

@@ -252,6 +252,33 @@ public class Saha {
         return new double[]{x, y, aci};
     }
 
+    /** Yakın/çapraz konumdan en fazla 350 mm'lik tek düzeltme. Aynı hücrede kalır.
+     * Yarıçapı biraz büyütüp yaklaşma açısını azaltarak kenarlardan uzaklaşır. */
+    static double[] icAtisNoktasi(double rx, double ry, double hx, double hy, boolean ust, boolean flower) {
+        double[] g = hucreGirisi(hx, hy, ust);
+        double dx = rx - g[0], dis = (ry - g[1]) * (ust ? 1 : -1);
+        if (!(dis > 0) || !Double.isFinite(dx)) return null;
+        double aci = Math.atan2(dx, dis);
+        double r = Math.hypot(dx, dis);
+        double arka = ROBOT_BOY_MM / 2 + (flower ? FLOWER_UZUNLUK_MM : 0);
+        double sinir = YARI_MM - ATIS_DUVAR_BOSLUGU_MM;
+        for (int i = 0; i < 4; i++) {
+            double a = Math.copySign(Math.min(Math.abs(aci), Math.toRadians(38 - 4 * i)), aci);
+            double uzaklik = Math.max(1240 + 20 * i, Math.min(1400, r));
+            double x = g[0] + uzaklik * Math.sin(a);
+            double y = g[1] + (ust ? 1 : -1) * uzaklik * Math.cos(a);
+            if (Math.hypot(x - rx, y - ry) > 350 || !atisBolgesinde(x, y, hx, hy, ust)) continue;
+            HucreNisan.Nokta n = HucreNisan.hesapla(x, y, hx, hy, ust);
+            if (!n.sigar(-1.5) || !n.sigar(1.5)) continue;
+            double yon = Math.atan2(n.y - y, n.x - x) + Math.toRadians(RobotCekirdek.ATIS_YONU_DERECE);
+            double c = Math.abs(Math.cos(yon)), s = Math.abs(Math.sin(yon));
+            if (Math.abs(x) + arka * c + ROBOT_EN_MM / 2 * s > sinir
+                    || Math.abs(y) + arka * s + ROBOT_EN_MM / 2 * c > sinir) continue;
+            return new double[]{x, y, Math.toDegrees(yon)};
+        }
+        return null;
+    }
+
     /**
      * Robotun bulunduğu yarıdaki sabit atış noktası {x, y, aciDerece}: hive'ın tam karşısında
      * (x = hive x), o yarının hücre girişinden ATIS_MESAFESI_MM uzakta, arkası o yarının

@@ -60,7 +60,6 @@ public class PcKontrolSayfa {
             + "<div class='ac'><label>Besleme suresi (sn)</label><input id='a_bs' data-k='bs'></div>"
             + "<div class='ac'><label>Toparlanma suresi (sn)</label><input id='a_ts' data-k='ts'></div>"
             + "<div><label>Feeder gucu (0-1)</label><input id='a_fg' data-k='fg'></div>"
-            + "<div class='kc'><label>Shooter akim siniri (A, 0=yok)</label><input id='a_sa' data-k='sa'></div>"
             + "<div><label>Shooter acikken intake gucu (0-1)</label><input id='a_ig' data-k='ig'></div>"
             + "<div class='kc'><label>kP</label><input id='a_kp' data-k='kp'></div>"
             + "<div class='kc'><label>kI</label><input id='a_ki' data-k='ki'></div>"

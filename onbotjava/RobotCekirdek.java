@@ -188,6 +188,7 @@ public class RobotCekirdek {
     private static final double TEST_NOKTASI_TOLERANS_DERECE = 2;
     private boolean oncekiAtes = false;
     private boolean atisaGidiyor = false;
+    private boolean icNoktaDenendi;
 
     boolean atisaYaklasiyor() {
         return atisaGidiyor && oto.aktif();
@@ -291,7 +292,8 @@ public class RobotCekirdek {
         if (testHedefi != null) {
             testNoktasinaGit(testHedefi[0], testHedefi[1]);
         }
-        if (AtisNoktaTesti.durIstegiAl()) {
+        boolean sayfaDur = AtisNoktaTesti.durIstegiAl();
+        if (sayfaDur) {
             oto.iptal(sase, "IPTAL: sayfadan durduruldu");
             beklemeKilidiniBirak();
         }
@@ -307,21 +309,11 @@ public class RobotCekirdek {
         // ---------- Ateşe basınca atış noktasına git ----------
         boolean atesBasildi = g.ates && !oncekiAtes;
         oncekiAtes = g.ates;
-        if (ATISA_GIT && !manuelMod && !AtisNoktaTesti.testModu && atesBasildi && !g.ters && g.baglanti && hedefVar && atici != null
-                && sase.pinpointHazir() && !oto.aktif() && !surucuGirdisi) {
-            double[] n = atisNoktasi();
-            double uzaklik = Math.hypot(n[0] - sase.getX(), n[1] - sase.getY());
-            // Bölgedeyse (ya da çok yakınsa) gitmez; açıyı nişan düzeltir.
-            if (uzaklik > ATIS_NOKTASI_YAKIN_MM || !nisanNoktasi().aralikVar()
-                    || !Saha.atisBolgesinde(sase.getX(), sase.getY(), hedefX, hedefY, ustYari)) {
-                atisHedefi = n;
-                oto.noktayaGitGevsek(sase, n[0], n[1], n[2],
-                        ATIS_NOKTASI_TOLERANS_MM, ATIS_NOKTASI_TOLERANS_DERECE);
-                atisaGidiyor = true;
-                mesajYaz(String.format("Atis bolgesine gidiliyor (%s): X %.0f  Y %.0f", ustYari ? "UST" : "ALT", n[0], n[1]));
-            } else {
-                mesajYaz("Atis bolgesinde: yerinden nisan alip atiyor");
-            }
+        if (atesBasildi) icNoktaDenendi = false;
+        // Sürücü veya sayfa iptalinden sonra aynı tetik basışında yeniden rota başlatma.
+        if (g.ates && (surucuGirdisi || sayfaDur || g.ters || !g.baglanti || manuelMod
+                || g.kameraKonumu != null || !sase.pinpointHazir() || AtisNoktaTesti.testModu)) {
+            icNoktaDenendi = true;
         }
         if (atisaGidiyor) {
             if (!g.ates || g.ters || !sase.pinpointHazir() || manuelMod) {
@@ -329,6 +321,36 @@ public class RobotCekirdek {
             }
             if (!oto.aktif()) {
                 atisaGidiyor = false;
+            }
+        }
+
+        // İtilince geçerli kilit noktasına geri dön. Kilit noktasında açıklık
+        // bulunamazsa tetik başına bir kez daha içte bir noktaya git.
+        if (ATISA_GIT && g.ates && !icNoktaDenendi && !oto.aktif() && hedefVar && atici != null) {
+            double rx = sase.getX(), ry = sase.getY();
+            boolean kilitte = !kilitAktif || Math.hypot(kilitX - rx, kilitY - ry) < 25;
+            double[] n = null;
+            if (kilitte && !nisanNoktasi().aralikVar()) {
+                n = Saha.icAtisNoktasi(rx, ry, hedefX, hedefY, ustYari, flowerAcik);
+                // Uzak başlangıçta önce normal bölgeye git, varışta bir kez daha kontrol et.
+                icNoktaDenendi = n != null || !atesBasildi;
+            }
+            if (atesBasildi && n == null) {
+                double[] normal = atisNoktasi();
+                if (Math.hypot(normal[0] - rx, normal[1] - ry) > ATIS_NOKTASI_YAKIN_MM
+                        || !Saha.atisBolgesinde(rx, ry, hedefX, hedefY, ustYari)) {
+                    n = normal;
+                } else {
+                    mesajYaz("Atis bolgesinde: yerinden nisan alip atiyor");
+                }
+            }
+            if (n != null) {
+                atisHedefi = n;
+                oto.noktayaGitGevsek(sase, n[0], n[1], n[2],
+                        ATIS_NOKTASI_TOLERANS_MM, ATIS_NOKTASI_TOLERANS_DERECE);
+                atisaGidiyor = true;
+                mesajYaz(String.format("Atis bolgesine gidiliyor (%s): X %.0f  Y %.0f",
+                        ustYari ? "UST" : "ALT", n[0], n[1]));
             }
         }
 
@@ -349,9 +371,12 @@ public class RobotCekirdek {
             double odoHata = Math.IEEEremainder(Math.toDegrees(nisanHedefAci - h), 360);
             double vh = sase.pinpoint.getHeadingVelocity(
                     org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit.DEGREES);
-            double hiz = Math.hypot(sase.pinpoint.getVelX(DistanceUnit.MM),
-                    sase.pinpoint.getVelY(DistanceUnit.MM));
-            nisanDonus = -nisan.guncelle(hn, odoHata, g.llHata, g.llHazir, hiz, vh, dt, PcKontrol.odoMaxHiz);
+            double vx = sase.pinpoint.getVelX(DistanceUnit.MM), vy = sase.pinpoint.getVelY(DistanceUnit.MM);
+            boolean tutuyor = kilitAktif && !oto.aktif() && !surucuGirdisi && PcKontrol.kilitMaxGuc > 0
+                    && !AtisNoktaTesti.testModu;
+            nisanDonus = -nisan.guncelle(hn, odoHata, g.llHata, g.llHazir,
+                    nisanHedefAci, vx, vy, tutuyor, vh, dt, PcKontrol.odoMaxHiz);
+            if (nisan.hareketli) nisan.cikisBolgesi(sase.getX(), sase.getY(), vx, vy, hedefX, hedefY, ustYari);
             nisanHatasi = nisan.hata;
             nisanHazir = !oto.aktif() && nisan.hazir;
         } else if (g.ates && oto.aktif()) {
@@ -440,6 +465,7 @@ public class RobotCekirdek {
             atisBolgesinde = !hedefVar || !sase.pinpointHazir()
                     || Saha.atisBolgesinde(sase.getX(), sase.getY(), hedefX, hedefY, ustYari);
             boolean macBolgesiDisinda = !AtisNoktaTesti.testModu && !atisBolgesinde;
+            atici.hareketliAtis = nisanAktif && nisan.hareketli;
             atici.beslemeBeklet = !manuelMod && g.ates && macBolgesiDisinda;
             atici.guncelle(dt, g.shooter, g.ates, g.ters, g.baglanti, nisanHazir, g.feederManuel);
         }
@@ -532,7 +558,7 @@ public class RobotCekirdek {
                 sb.append(String.format("Nisan    : %s agzi (%.0f, %.0f) yonu %.1f derece, hata %+.1f  -> %s\n",
                         hucre, hn.x, hn.y, Math.toDegrees(nisanHedefAci), nisanHatasi,
                         nisan.durum));
-                sb.append(String.format("           Aci araligi [%+.2f, %+.2f] derece\n", hn.minHata, hn.maxHata));
+                sb.append(String.format("           Aci araligi [%+.2f, %+.2f] derece\n", nisan.min, nisan.max));
                 sb.append("           ").append(HucreNisan.ozet(hn)).append('\n');
                 sb.append(kilitAktif
                         ? String.format("Kilit    : AKTIF (%.0f, %.0f), itilme %.0f mm, %s%s\n", kilitX, kilitY, kilitKayma,

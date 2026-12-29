@@ -67,7 +67,7 @@ public class MacKaydi {
             }
             k.dosya = new File(KLASOR, String.format(Locale.US, "%04d_%s.csv", siradakiNo(), k.ad));
             k.yazici = new PrintWriter(new OutputStreamWriter(new FileOutputStream(k.dosya), "UTF-8"));
-            k.yazici.println("t_sn,x_mm,y_mm,aci_derece,rpm1,hedef1,rpm2,hedef2,besliyor,top,volt,akim_ch,akim_eh,asama,olay,tetik,yaklasma,odo_hata,min_hata,max_hata,ll_hata,nisan,feeder");
+            k.yazici.println("t_sn,x_mm,y_mm,aci_derece,rpm1,hedef1,rpm2,hedef2,besliyor,top,volt,akim_ch,akim_eh,asama,olay,tetik,yaklasma,odo_hata,min_hata,max_hata,ll_hata,nisan,feeder,feeder_guc,nisan_hiz_mm_sn");
         } catch (Exception e) {
             k.yazici = null;
             k.hata = e.toString();
@@ -147,7 +147,7 @@ public class MacKaydi {
 
     private void satirYaz(double t, Sase sase, Atici atici, String asama, String olay) {
         if (yazici == null) return;
-        yazici.println(String.format(Locale.US, "%.2f,%.0f,%.0f,%.1f,%.0f,%.0f,%.0f,%.0f,%d,%d,%.2f,%.1f,%.1f,%s,%s,%d,%d,%.2f,%.2f,%.2f,%.2f,%s,%s",
+        yazici.println(String.format(Locale.US, "%.2f,%.0f,%.0f,%.1f,%.0f,%.0f,%.0f,%.0f,%d,%d,%.2f,%.1f,%.1f,%s,%s,%d,%d,%.2f,%.2f,%.2f,%.2f,%s,%s,%.2f,%.1f",
                 t, sase.getX(), sase.getY(), sase.aciDerece(),
                 atici == null ? 0 : atici.rpm1(), atici == null ? PcKontrol.hedefRpm : atici.hedef1(),
                 atici == null ? 0 : atici.rpm2(), atici == null ? PcKontrol.hedefRpm2 : atici.hedef2(),
@@ -158,7 +158,8 @@ public class MacKaydi {
                 csv(asama), csv(olay), tetik ? 1 : 0, yaklasma ? 1 : 0,
                 nisan == null ? Double.NaN : nisan.hata, nisan == null ? Double.NaN : nisan.min,
                 nisan == null ? Double.NaN : nisan.max, llHata, nisan == null ? "" : nisan.durum,
-                atici == null ? "" : csv(atici.beslemeDurumu())));
+                atici == null ? "" : csv(atici.beslemeDurumu()), atici == null ? 0 : atici.feederGucu(),
+                nisan == null ? Double.NaN : nisan.hiz));
         satir++;
         if (t - sonYazma >= YAZMA_ARALIGI_SN) {
             yazici.flush();   // robot kapanırsa en fazla 1 sn kaybolsun
