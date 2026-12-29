@@ -54,6 +54,9 @@ public class HucreNisan {
     /** Robot bundan az kıpırdarsa nokta yeniden hesaplanmaz (mm): dönerken hedef titremesin. */
     public static final double TEKRAR_HESAP_MM = 20;
 
+    // Saha testi için başlangıç değeri. Geometrik aralığın kenarlarında ek pay bırak.
+    static final double ARALIK_ORANI = 0.70;
+
     /** Hesap sonucu. Saha koordinatı (mm). */
     public static final class Nokta {
         /** Nişan noktası (sahada, ağız yüzeyinde). */
@@ -67,10 +70,23 @@ public class HucreNisan {
         /** false: top bu konumdan ağza giremiyor (çok yakın / arkada); nişan ağzın ortasında. */
         public boolean girebilir;
 
+        // İşaret DonusPid ile aynı: hedef yönü eksi gerçek yön, sola pozitif.
+        public double minHata = Double.NaN, maxHata = Double.NaN;
+
+        public boolean aralikVar() {
+            return girebilir && Double.isFinite(minHata) && Double.isFinite(maxHata)
+                    && minHata <= 0 && maxHata >= 0 && minHata < maxHata;
+        }
+
+        public boolean sigar(double hata) {
+            return aralikVar() && hata >= minHata && hata <= maxHata;
+        }
+
         Nokta kopya() {
             Nokta n = new Nokta();
             n.x = x; n.y = y; n.z = z;
             n.agizX = agizX; n.agizV = agizV;
+            n.minHata = minHata; n.maxHata = maxHata;
             n.payMm = payMm; n.guven = guven; n.girebilir = girebilir;
             return n;
         }
@@ -80,15 +96,18 @@ public class HucreNisan {
     private Nokta son;
     private double sonRx = Double.NaN, sonRy, sonHx, sonHy;
     private boolean sonUst;
+    private double sonTolerans;
 
     /**
      * Robot (rx, ry)'deyken hive (hx, hy)'nin üst / alt hücresinde nişan noktası. Robot
      * TEKRAR_HESAP_MM'den az kıpırdadıysa önceki sonuç döner (dönerken hedef sabit kalır).
      */
     public Nokta nokta(double rx, double ry, double hx, double hy, boolean ust) {
-        if (son == null || Double.isNaN(sonRx) || ust != sonUst || hx != sonHx || hy != sonHy
+        double tolerans = PcKontrol.nisanTolerans;
+        if (sonTolerans != tolerans || son == null || Double.isNaN(sonRx) || ust != sonUst || hx != sonHx || hy != sonHy
                 || Math.hypot(rx - sonRx, ry - sonRy) > TEKRAR_HESAP_MM) {
             son = hesapla(rx, ry, hx, hy, ust);
+            sonTolerans = tolerans;
             sonRx = rx;
             sonRy = ry;
             sonHx = hx;
@@ -128,6 +147,11 @@ public class HucreNisan {
         }
         if (n == null) {
             n = yedek();
+        }
+        if (!ust) {
+            double min = n.minHata;
+            n.minHata = -n.maxHata;
+            n.maxHata = -min;
         }
         n.x += hx;
         n.y = ust ? hy + n.y : hy - n.y;
@@ -227,6 +251,9 @@ public class HucreNisan {
             n.guven = c[2];
             n.payMm = c[3];
             n.girebilir = c[3] > 0;
+            // +p gerçek atışın sola kaymasıdır, hedef eksi gerçek açı bunun tersidir.
+            n.minHata = -ARALIK_ORANI * Math.toDegrees(Math.atan2(c[5], L));
+            n.maxHata = -ARALIK_ORANI * Math.toDegrees(Math.atan2(c[4], L));
             boolean bitti = Math.abs(yeniA - a) < 1 && Math.abs(yeniV - v) < 1;
             a = yeniA;
             v = yeniV;
@@ -238,7 +265,7 @@ public class HucreNisan {
     /**
      * Pencere çokgeni W (konveks), hata kutusu [-A, A] x [-B, B]. Kutunun en büyük kopyasının
      * (k katı) top yarıçapı kadar daraltılmış pencereye sığdığı nokta; eşitlikte bölgenin ortası.
-     * @return {x, y, k, pay (mm)} ya da null
+     * @return {x, y, k, pay (mm), en az ve en çok yanal kayma (mm)} ya da null
      */
     private static double[] enGuvenli(double[][] W, double A, double B) {
         int n = W.length;
@@ -280,13 +307,21 @@ public class HucreNisan {
         double kk = enK - Math.max(0.05, 0.1 * Math.abs(enK));
         double[] c = bolgeMerkezi(m, gg, h, kk, W);
         if (c == null) return null;
+        double alt = Double.NEGATIVE_INFINITY, ust = Double.POSITIVE_INFINITY;
         double pay = Double.POSITIVE_INFINITY, kNokta = Double.POSITIVE_INFINITY;
         for (int t = 0; t < n; t++) {
             double bos = gg[t] - (m[t][0] * c[0] + m[t][1] * c[1]);
+            // Her kenarda mx * yanalKayma <= kalan. Yarıçap gg'de zaten çıkarıldı.
+            // Açısal hata burada ölçülen değişken, A içindeki açıyı ikinci kez düşme.
+            double mx = m[t][0];
+            double kalan = bos - Math.abs(mx) * YANAL_EK_MM - Math.abs(m[t][1]) * B;
+            if (mx > 1e-9) ust = Math.min(ust, kalan / mx);
+            else if (mx < -1e-9) alt = Math.max(alt, kalan / mx);
+            else if (kalan < 0) alt = ust = Double.NaN;
             pay = Math.min(pay, bos);
             kNokta = Math.min(kNokta, bos / Math.max(1e-9, h[t]));
         }
-        return new double[]{c[0], c[1], kNokta, pay};
+        return new double[]{c[0], c[1], kNokta, pay, alt, ust};
     }
 
     /** m1.c + k h1 = g1 (3 denklem), {cx, cy, k} ya da null. */

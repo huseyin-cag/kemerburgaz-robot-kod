@@ -100,6 +100,9 @@ public class HedefSurucu {
     private static final double YOLA_BAK_SON_MM = 60;
     /** Açı kontrolü (nişan, TeleOp ve otonomla ortak PID). */
     private final DonusPid donusPid = new DonusPid();
+    private boolean zamanAsimi;
+    public boolean zamanAsimi() { return zamanAsimi; }
+
     private String sonuc = "Henuz otonom hareket yapilmadi.";
 
     public boolean aktif() {
@@ -258,6 +261,7 @@ public class HedefSurucu {
         hedefAci = basAci;
         yolUzunluk = 0;
         enBuyukSapma = 0;
+        zamanAsimi = false;
         aktif = true;
         varisBekliyor = false;
         takiliBekliyor = false;
@@ -281,6 +285,13 @@ public class HedefSurucu {
 
     /** Aktifken her döngüde çağır: şaseyi hedefe doğru sürer, varınca durur. */
     public void guncelle(Sase s, double dt) {
+        guncelle(s, dt, Double.NaN);
+    }
+
+    // Son yaklaşmada dönüşü canlı nişan yönetir. Varış sadece konum ve hıza
+    // bağlıdır. Atış için açı ve kamera onayını ayrıca RobotCekirdek verir.
+    void guncelle(Sase s, double dt, double canliDonus) {
+        boolean atis = Double.isFinite(canliDonus);
         if (!aktif) {
             return;
         }
@@ -355,18 +366,20 @@ public class HedefSurucu {
             hedefAci = Math.atan2(yolY, yolX);   // düz yolda gidiş yönü sabit
         }
         double ehDerece = Math.toDegrees(aciFarki(hedefAci, h));
-        double w = donusPid.hesapla(ehDerece, Math.toDegrees(vh), dt, aciTol, maxGuc());
+        double w = atis ? canliDonus : donusPid.hesapla(ehDerece, Math.toDegrees(vh), dt, aciTol, maxGuc());
 
-        boolean yakin = mesafe <= konumTol && Math.abs(ehDerece) <= aciTol;
-        boolean durmus = Math.hypot(vx, vy) < DURMUS_HIZ_MM_SN
-                && Math.abs(Math.toDegrees(vh)) < DURMUS_DONUS_DERECE_SN;
+        boolean yakin = atis ? mesafe <= RobotCekirdek.ATIS_NOKTASI_YAKIN_MM
+                : mesafe <= konumTol && Math.abs(ehDerece) <= aciTol;
+        boolean durmus = Math.hypot(vx, vy) < (atis ? NisanKontrol.HIZ_MM_SN : DURMUS_HIZ_MM_SN)
+                && Math.abs(Math.toDegrees(vh)) < (atis ? NisanKontrol.DONUS_DERECE_SN : DURMUS_DONUS_DERECE_SN);
         boolean takili = gevsek && durmus && hareketSayac.seconds() > TAKILMA_SN
-                && mesafe <= konumTol * TAKILMA_KAT && Math.abs(ehDerece) <= aciTol * TAKILMA_KAT;
+                && mesafe <= konumTol * TAKILMA_KAT
+                && (atis || Math.abs(ehDerece) <= aciTol * TAKILMA_KAT);
         if (takili) {
             if (!takiliBekliyor) {
                 takiliBekliyor = true;
                 takilmaSayac.reset();
-            } else if (takilmaSayac.seconds() > TAKILMA_SN) {
+            } else if (takilmaSayac.seconds() > (atis ? 0.15 : TAKILMA_SN)) {
                 bitir(s, "YAKIN (durdu, hata payi icinde)");
                 s.dur();
                 return;
@@ -378,7 +391,7 @@ public class HedefSurucu {
             if (!varisBekliyor) {
                 varisBekliyor = true;
                 varisSayac.reset();
-            } else if (varisSayac.seconds() > (otonom ? 0.05 : 0.20)) {
+            } else if (varisSayac.seconds() > (atis ? 0.08 : otonom ? 0.05 : 0.20)) {
                 bitir(s, "TAMAM");
                 s.dur();
                 return;
@@ -387,6 +400,7 @@ public class HedefSurucu {
             varisBekliyor = false;
         }
         if (hareketSayac.seconds() > ZAMAN_ASIMI_SN) {
+            zamanAsimi = true;
             bitir(s, "ZAMAN ASIMI (" + (int) ZAMAN_ASIMI_SN + " sn)");
             s.dur();
             return;

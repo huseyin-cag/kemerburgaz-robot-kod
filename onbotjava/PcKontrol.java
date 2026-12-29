@@ -124,10 +124,8 @@ public class PcKontrol {
      */
     public static final int TOLERANS_AYAR_SURUMU = 1;
     /**
-     * Nişan (hizalama) hata payı, derece: robot hedef açıya bu kadar yaklaşıp neredeyse durunca
-     * (RobotCekirdek.NISAN_DURMUS_DERECE_SN) nişan tamam sayılır, feeder başlar. TeleOp,
-     * otonom ve Hedefleme Optimizasyon nişanı bunu kullanır; sayfadan ayarlanır.
-     * 2026-12-05: 2'den 3'e (giriş ~1.15 m uzakta: 3 derece ~6 cm yana kayma).
+     * Limelight merkez onayı ve Hedefleme Optimizasyon eşiği (derece).
+     * Maçta ideal nokta hesabını da etkiler. Gerçek yön sınırları HucreNisan'dan gelir.
      */
     public static volatile double nisanTolerans = 3.0;
     /**

@@ -66,6 +66,11 @@ public class OtoAyarSase extends LinearOpMode {
         }
         if (isStopRequested()) return;
         sase.guncelle();
+        if (!pozGecerli()) {
+            sase.dur();
+            ekran("Pinpoint hazir degil. Ayar baslatilmadi.", true);
+            return;
+        }
         evX = sase.getX();
         evY = sase.getY();
         evAci = sase.aciDerece();
@@ -82,8 +87,9 @@ public class OtoAyarSase extends LinearOpMode {
             if (mesafeSecili) {
                 if (!mesafeAyarla(mKp, mKd, mFren)) return;
             }
-            bitti = true;
+            if (!opModeIsActive() || !guvenli()) return;
             PcKontrol.ayarlariKaydet();
+            bitti = true;
             gunlukYaz();
             asama = "BITTI";
             surucu.iptal(sase, "bitti");
@@ -135,7 +141,7 @@ public class OtoAyarSase extends LinearOpMode {
                 new double[]{1.6, 1.8, 2.0}, DENEME_HAKKI);
         arama.calistir(d);
         if (arama.durduruldu) return false;
-        double[] eski = {kp, Math.max(kd, 0.0002), Math.max(ki, 0.0005)};
+        double[] eski = {kp, kd, ki};
         asama = "DONUS: son karsilastirma (eski / yeni)";
         double[] s = OtoArama.karsilastir(d, eski, arama.enIyi, 2);
         if (Double.isNaN(s[0])) return false;
@@ -165,16 +171,16 @@ public class OtoAyarSase extends LinearOpMode {
         while (opModeIsActive() && surucu.aktif() && t.seconds() < HAREKET_SINIRI_SN) {
             double dt = dt();
             sase.guncelle();
+            if (!guvenli()) return Double.NaN;
             surucu.guncelle(sase, dt);
             double donulen = aciFarki(sase.aciDerece(), bas);
             asma = Math.max(asma, (donulen - derece) * isaret);
-            if (!guvenli()) return Double.NaN;
             sonHareket = String.format("%+.0f derece donus: %.1f sn, donulen %+.1f", derece, t.seconds(), donulen);
             ekran("", false);
         }
         if (!opModeIsActive()) return Double.NaN;
         double sure = t.seconds();
-        boolean zamanAsimi = surucu.aktif() || sure >= HAREKET_SINIRI_SN;
+        boolean zamanAsimi = surucu.aktif() || surucu.zamanAsimi() || sure >= HAREKET_SINIRI_SN;
         surucu.iptal(sase, "deneme bitti");
         sase.guncelle();
         double sonHata = Math.abs(aciFarki(sase.aciDerece(), bas) - derece);
@@ -210,7 +216,7 @@ public class OtoAyarSase extends LinearOpMode {
         arama.calistir(d);
         if (arama.durduruldu) return false;
         asama = "MESAFE: son karsilastirma (eski / yeni)";
-        double[] s = OtoArama.karsilastir(d, bas, arama.enIyi, 2);
+        double[] s = OtoArama.karsilastir(d, new double[]{kp, kd, fren}, arama.enIyi, 2);
         if (Double.isNaN(s[0])) return false;
         boolean kabul = s[1] < s[0] * OtoArama.KAZANMA_PAYI;
         double[] secilen = kabul ? arama.enIyi : new double[]{kp, kd, fren};
@@ -241,18 +247,18 @@ public class OtoAyarSase extends LinearOpMode {
         while (opModeIsActive() && surucu.aktif() && t.seconds() < HAREKET_SINIRI_SN) {
             double dt = dt();
             sase.guncelle();
+            if (!guvenli()) return Double.NaN;
             surucu.guncelle(sase, dt);
             double dx = sase.getX() - bx, dy = sase.getY() - by;
             double ilerleme = dx * tx + dy * ty;
             asma = Math.max(asma, ilerleme - mm);
             sapma = Math.max(sapma, Math.abs(-dx * ty + dy * tx));
-            if (!guvenli()) return Double.NaN;
             sonHareket = String.format("%.0f cm %s: %.1f sn, gidilen %.0f mm", cm, ileri ? "ileri" : "geri", t.seconds(), ilerleme);
             ekran("", false);
         }
         if (!opModeIsActive()) return Double.NaN;
         double sure = t.seconds();
-        boolean zamanAsimi = surucu.aktif() || sure >= HAREKET_SINIRI_SN;
+        boolean zamanAsimi = surucu.aktif() || surucu.zamanAsimi() || sure >= HAREKET_SINIRI_SN;
         surucu.iptal(sase, "deneme bitti");
         sase.guncelle();
         double dx = sase.getX() - bx, dy = sase.getY() - by;
@@ -268,6 +274,7 @@ public class OtoAyarSase extends LinearOpMode {
      */
     private boolean eveDon() {
         sase.guncelle();
+        if (!opModeIsActive() || !guvenli()) return false;
         if (Math.hypot(sase.getX() - evX, sase.getY() - evY) < 40
                 && Math.abs(aciFarki(sase.aciDerece(), evAci)) < 3) {
             return opModeIsActive();
@@ -286,11 +293,15 @@ public class OtoAyarSase extends LinearOpMode {
         while (opModeIsActive() && surucu.aktif() && t.seconds() < 8) {
             double dt = dt();
             sase.guncelle();
+            if (!guvenli()) return false;
             surucu.guncelle(sase, dt);
             sonHareket = "Baslangic yerine donuluyor";
             ekran("", false);
         }
-        surucu.iptal(sase, "eve donuldu");
+        if (surucu.aktif() || surucu.zamanAsimi()) {
+            surucu.iptal(sase, "eve donus tamamlanamadi");
+            return false;
+        }
         PcKontrol.aciKp = aday[0];
         PcKontrol.aciKd = aday[1];
         PcKontrol.aciKi = aday[2];
@@ -301,8 +312,15 @@ public class OtoAyarSase extends LinearOpMode {
         ElapsedTime bekle = new ElapsedTime();
         while (opModeIsActive() && bekle.seconds() < 0.25) {
             sase.guncelle();
+            if (!guvenli()) return false;
         }
-        return opModeIsActive();
+        return opModeIsActive() && Math.hypot(sase.getX() - evX, sase.getY() - evY) < 40
+                && Math.abs(aciFarki(sase.aciDerece(), evAci)) < 3;
+    }
+
+    private boolean pozGecerli() {
+        return sase.pinpointHazir() && Double.isFinite(sase.getX()) && Double.isFinite(sase.getY())
+                && Double.isFinite(sase.aciDerece());
     }
 
     private boolean guvenli() {
@@ -312,7 +330,8 @@ public class OtoAyarSase extends LinearOpMode {
         double ileri = dx * Math.cos(h) + dy * Math.sin(h);
         double yan = -dx * Math.sin(h) + dy * Math.cos(h);
         String neden = null;
-        if (ileri > GUVENLI_ILERI_MM) neden = String.format("%.0f mm ileri gitti", ileri);
+        if (!pozGecerli()) neden = "Pinpoint konumu gecersiz";
+        else if (ileri > GUVENLI_ILERI_MM) neden = String.format("%.0f mm ileri gitti", ileri);
         else if (ileri < -GUVENLI_GERI_MM) neden = String.format("baslangicin %.0f mm gerisine gecti", -ileri);
         else if (Math.abs(yan) > GUVENLI_YAN_MM) neden = String.format("yana %.0f mm kaydi", Math.abs(yan));
         if (neden != null) {

@@ -20,7 +20,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
  *   LT (basılı)       L2               ATEŞ (shooter açıksa): robot bulunduğu yarıdaki atış noktasına
  *                                      gider (hive karşısındaki duvar, arkası duvardan 5 cm), hive'a
  *                                      döner, ikisi de hızdayken feeder başlar, bırakınca durur.
- *                                      Feeder her algılanan RPM düşüşünde 0,25 saniye ara verir.
+ *                                      Seri içinde RPM düşüşü feederı durdurmaz. Nişan kaybı durdurur.
  *                                      Yolda çubuğa dokunursan gitme iptal olur, yerinden nişan alır.
  *   LB                L1               intake aç / kapa
  *   Y / A             Üçgen / Çarpı    SADECE atış noktası test modunda: test RPM'i +50 / -50.
@@ -348,7 +348,7 @@ public abstract class GamepadTeleOp extends OpMode {
         robot.dongu(dt, g);
         konumuDogrula();
         if (kayit != null) {
-            kayit.ornek(robot.sase, robot.atici, shooterAcik ? "shooter acik" : "");
+            kayit.teleOpOrnek(robot, g);
         }
 
         // Son 10 saniye: kol(lar) 1.5 sn titrer (bir kez).

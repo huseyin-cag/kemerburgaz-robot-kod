@@ -24,7 +24,7 @@ import java.util.List;
  *
  *   shooter : basılıyken iki shooter birlikte hedef RPM'lerine hızlanır
  *   ateş    : basılıyken shooter'lar döner; İKİSİ DE hedefe ulaşınca feeder başlar ve
- *             tuş bırakılana kadar hiç durmaz (atışta hız düşse bile).
+ *             nişan ve bölge izni sürdükçe top aralarında hız düşse bile durmaz.
  *   intake  : aç/kapa (%80). Shooter dönerken (hızlanma ya da ateş) intake gücü
  *             "shooter açıkken intake gücü"ne düşer (sayfadan, varsayılan 0.8);
  *             ateşte intake kapalı olsa bile bu güçle çalışır.
@@ -174,7 +174,11 @@ public class Atici {
     private boolean flowerAcik;
     private String durum = "KAPALI";
     private double volt = 12;
-    private boolean besliyor;          // ateş tuşu bırakılana kadar true kalır
+    private boolean besliyor;          // kesintisiz seri izni, nişan kaybında sıfırlanır
+
+    String beslemeDurumu() {
+        return sonFeederManuel ? "ELLE" : durum;
+    }
     private boolean hazirlaniyor;      // shooter'lar dönüyor mu
     private double hazirOlmaSuresi = -1;
 
@@ -420,8 +424,6 @@ public class Atici {
 
     private boolean sonNisanHazir = true;
     private boolean sonFeederManuel = false;
-    private static final long FEEDER_TOP_ARASI_NS = 250_000_000L;
-    private long feederAraBitisNs;
     private final IntakeKurtarma intakeKurtarma = new IntakeKurtarma();
     static final double INTAKE_KURTARMA_GERI_GUC = 0.55;
 
@@ -474,11 +476,11 @@ public class Atici {
 
     /**
      * @param nisanHazir robot hedefe döndü mü; feeder ancak shooter'lar hızdayken VE nişan
-     *                   hazırken başlar; otomatik beslemede top aralarında duraklar.
+     *                   hazırken başlar. Seri içinde RPM düşüşü beslemeyi kesmez.
      */
     public void guncelle(double dt, boolean shooterIstek, boolean ates, boolean ters, boolean baglanti,
                          boolean nisanHazir) {
-        guncelle(dt, shooterIstek, ates, ters, baglanti, nisanHazir, false, true);
+        guncelle(dt, shooterIstek, ates, ters, baglanti, nisanHazir, false);
     }
 
     /**
@@ -487,11 +489,6 @@ public class Atici {
      */
     public void guncelle(double dt, boolean shooterIstek, boolean ates, boolean ters, boolean baglanti,
                          boolean nisanHazir, boolean feederManuel) {
-        guncelle(dt, shooterIstek, ates, ters, baglanti, nisanHazir, feederManuel, true);
-    }
-
-    private void guncelle(double dt, boolean shooterIstek, boolean ates, boolean ters, boolean baglanti,
-                          boolean nisanHazir, boolean feederManuel, boolean kurtarmaIzinli) {
         sonNisanHazir = nisanHazir;
         sonFeederManuel = feederManuel && baglanti && !ters;
         if (dt <= 0) dt = 0.02;
@@ -549,55 +546,37 @@ public class Atici {
             }
 
             if (ates) {
-                if (!besliyor && hazir && nisanHazir && !beslemeBeklet) {
-                    besliyor = true;   // seri başladı; her döngüde nişan ve RPM yeniden kontrol edilir
-                }
-                boolean besle = besliyor && nisanHazir && !beslemeBeklet;
-                long simdiNs = System.nanoTime();
-                boolean topArasi = feederAraBitisNs != 0 && feederAraBitisNs - simdiNs > 0;
-                if (besle) {
+                // İlk top ve nişan kaybından sonraki yeni seri için RPM doğrula.
+                // Sayacın 70/35 RPM eşikleri yalnızca sayım içindir.
+                besliyor = beslemeIzni(besliyor, hazir, nisanHazir, beslemeBeklet);
+                if (besliyor) {
                     fGuc = PcKontrol.feederGucu;
-                    if (fGuc > 0) {
-                        boolean dususte = sayac.dususte();
-                        // Arada yeni çukur arama; başlayan çukuru saymak için toparlanmayı izle.
-                        if (!topArasi || dususte || sonFeederManuel) {
-                            atisSay(hedefA, hedefB);
-                            if (!sonFeederManuel && !dususte && sayac.dususte()) {
-                                feederAraBitisNs = simdiNs + FEEDER_TOP_ARASI_NS;
-                                topArasi = true;
-                            }
-                        }
-                    } else {
-                        sayac.sifirla();
-                    }
-                    if (topArasi || !hazir) fGuc = 0;
-                    if (kurtarmaIzinli && !sonFeederManuel && iGuc > 0 && fGuc > 0) {
+                    if (fGuc > 0) atisSay(hedefA, hedefB);
+                    else sayac.sifirla();
+                    if (!sonFeederManuel && iGuc > 0 && fGuc > 0) {
                         kurtarma = intakeKurtarma.guncelle(dt);
                         if (kurtarma == IntakeKurtarma.Asama.GERI) {
                             iGuc = -Math.min(iGuc, INTAKE_KURTARMA_GERI_GUC);
-                            fGuc = 0;
+                            // Sıkışma darbesi yalnız intake üzerinde, feeder kesintisiz.
                         }
                     } else {
                         intakeKurtarma.beklet();
                     }
                 } else {
-                    sayac.sifirla();
+                    if (sayac.dususte()) atisSay(hedefA, hedefB);
+                    else sayac.sifirla();
                     intakeKurtarma.beklet();
+                    if (!sonFeederManuel) iGuc = 0;
                 }
-                if (!sonFeederManuel && (!nisanHazir || beslemeBeklet || !hazir)
-                        && kurtarma != IntakeKurtarma.Asama.GERI) iGuc = 0;
                 durum = kurtarma == IntakeKurtarma.Asama.GERI ? "ATES - INTAKE KURTARMA: GERI"
                         : kurtarma == IntakeKurtarma.Asama.ILERI ? "ATES - INTAKE KURTARMA: ILERI"
-                        : besle && !hazir ? "ATES - RPM TOLERANS DISINDA"
-                        : besle && topArasi && !sonFeederManuel ? "ATES - TOP ARASI (0.25 sn)"
-                        : besle ? "ATES - BESLIYOR (tusu birakinca durur)"
-                        : besliyor ? "ATES - ITILDI: robot bolgeye / nisana donene kadar feeder bekliyor"
+                        : besliyor ? "ATES - KESINTISIZ BESLIYOR"
+                        : beslemeBeklet ? "ATES - BOLGE DISINDA"
                         : (!hazir ? (NEKTAR_SHOOTER_KAPALI ? "ATES - SHOOTER HEDEF HIZI BEKLENIYOR"
                                 : "ATES - IKI SHOOTER DA HEDEF HIZI BEKLENIYOR")
-                        : "ATES - ROBOT HEDEFE DONUYOR");
+                        : "ATES - NISAN / KONUM BEKLENIYOR");
             } else {
                 besliyor = false;
-                feederAraBitisNs = 0;
                 sayac.sifirla();
                 intakeKurtarma.sifirla();
                 durum = !hazir ? "HIZLANIYOR"
@@ -615,6 +594,10 @@ public class Atici {
         }
         feederVer(fGuc);
         intakeVer(iGuc);
+    }
+
+    static boolean beslemeIzni(boolean seri, boolean rpmHazir, boolean nisan, boolean beklet) {
+        return (seri || rpmHazir) && nisan && !beklet;
     }
 
     private void feederVer(double g) {
@@ -680,7 +663,6 @@ public class Atici {
     }
 
     private void kapat() {
-        feederAraBitisNs = 0;
         intakeKurtarma.sifirla();
         besliyor = false;
         hazirlaniyor = false;
@@ -690,9 +672,7 @@ public class Atici {
     }
 
     public void dur() {
-        feederAraBitisNs = 0;
-        sayac.sifirla();
-        intakeKurtarma.sifirla();
+        kapat();
         shooterA.gucVer(0);
         shooterB.gucVer(0);
         feederVer(0);

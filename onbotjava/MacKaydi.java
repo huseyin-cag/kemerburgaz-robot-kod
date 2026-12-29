@@ -42,6 +42,9 @@ public class MacKaydi {
     private int satir;
     private double yol, sonX = Double.NaN, sonY = Double.NaN;
     private boolean oncekiBesliyor;
+    private boolean tetik, yaklasma, nisanHazir;
+    private NisanKontrol nisan;
+    private double llHata = Double.NaN;
     private int salvo;
     private int sonTop;
     private double sonHazir = -1;
@@ -64,7 +67,7 @@ public class MacKaydi {
             }
             k.dosya = new File(KLASOR, String.format(Locale.US, "%04d_%s.csv", siradakiNo(), k.ad));
             k.yazici = new PrintWriter(new OutputStreamWriter(new FileOutputStream(k.dosya), "UTF-8"));
-            k.yazici.println("t_sn,x_mm,y_mm,aci_derece,rpm1,hedef1,rpm2,hedef2,besliyor,top,volt,akim_ch,akim_eh,asama,olay");
+            k.yazici.println("t_sn,x_mm,y_mm,aci_derece,rpm1,hedef1,rpm2,hedef2,besliyor,top,volt,akim_ch,akim_eh,asama,olay,tetik,yaklasma,odo_hata,min_hata,max_hata,ll_hata,nisan,feeder");
         } catch (Exception e) {
             k.yazici = null;
             k.hata = e.toString();
@@ -76,6 +79,25 @@ public class MacKaydi {
 
     /** Her döngüde çağrılır; saniyede ORNEK_ARALIGI_SN'de bir satır yazar, olayları hemen yazar. */
     public void ornek(Sase sase, Atici atici, String asama) {
+        ornek(sase, atici, asama, "");
+    }
+
+    // Geçişleri 100 ms örnek aralığını beklemeden yaz. Gerçek besleme ve nişan ayrı izlenir.
+    public void teleOpOrnek(RobotCekirdek robot, RobotCekirdek.Girdi g) {
+        nisan = robot.nisan;
+        llHata = g.llHata;
+        String olay = "";
+        if (tetik != g.ates) olay = g.ates ? "LT_BASILDI" : "LT_BIRAKILDI";
+        tetik = g.ates;
+        boolean yolda = robot.atisaYaklasiyor();
+        if (yaklasma && !yolda) olay = ekle(olay, "YAKLASMA_BITTI");
+        yaklasma = yolda;
+        if (!nisanHazir && nisan.hazir) olay = ekle(olay, "NISAN_ONAY");
+        nisanHazir = nisan.hazir;
+        ornek(robot.sase, robot.atici, g.shooter ? "shooter acik" : "", olay);
+    }
+
+    private void ornek(Sase sase, Atici atici, String asama, String olay) {
         if (bitti) return;
         double t = sure.seconds();
         double x = sase.getX(), y = sase.getY();
@@ -86,13 +108,13 @@ public class MacKaydi {
         sonX = x;
         sonY = y;
 
-        String olay = "";
         if (atici != null) {
             boolean besliyor = atici.besliyor();
             if (besliyor && !oncekiBesliyor) {
                 salvo++;
                 olay = ekle(olay, "ATES_BASLADI");
             }
+            if (!besliyor && oncekiBesliyor) olay = ekle(olay, "BESLEME_DURDU");
             oncekiBesliyor = besliyor;
             int top = atici.atisSayisi();
             if (top > sonTop) {
@@ -125,7 +147,7 @@ public class MacKaydi {
 
     private void satirYaz(double t, Sase sase, Atici atici, String asama, String olay) {
         if (yazici == null) return;
-        yazici.println(String.format(Locale.US, "%.2f,%.0f,%.0f,%.1f,%.0f,%.0f,%.0f,%.0f,%d,%d,%.2f,%.1f,%.1f,%s,%s",
+        yazici.println(String.format(Locale.US, "%.2f,%.0f,%.0f,%.1f,%.0f,%.0f,%.0f,%.0f,%d,%d,%.2f,%.1f,%.1f,%s,%s,%d,%d,%.2f,%.2f,%.2f,%.2f,%s,%s",
                 t, sase.getX(), sase.getY(), sase.aciDerece(),
                 atici == null ? 0 : atici.rpm1(), atici == null ? PcKontrol.hedefRpm : atici.hedef1(),
                 atici == null ? 0 : atici.rpm2(), atici == null ? PcKontrol.hedefRpm2 : atici.hedef2(),
@@ -133,7 +155,10 @@ public class MacKaydi {
                 atici == null ? 0 : atici.atisSayisi(),
                 atici == null ? 0 : atici.volt(),
                 atici == null ? 0 : atici.akimCH(), atici == null ? 0 : atici.akimEH(),
-                csv(asama), csv(olay)));
+                csv(asama), csv(olay), tetik ? 1 : 0, yaklasma ? 1 : 0,
+                nisan == null ? Double.NaN : nisan.hata, nisan == null ? Double.NaN : nisan.min,
+                nisan == null ? Double.NaN : nisan.max, llHata, nisan == null ? "" : nisan.durum,
+                atici == null ? "" : csv(atici.beslemeDurumu())));
         satir++;
         if (t - sonYazma >= YAZMA_ARALIGI_SN) {
             yazici.flush();   // robot kapanırsa en fazla 1 sn kaybolsun

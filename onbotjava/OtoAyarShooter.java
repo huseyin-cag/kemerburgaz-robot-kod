@@ -32,6 +32,7 @@ public class OtoAyarShooter extends LinearOpMode {
 
     /** Atış etkisi için hedeften bu kadar RPM düşürülür. */
     private static final double DUSUS_RPM = 250;
+    private static final double BASARISIZ = 1000;
     /** Hedef hıza bu kadar yakın kalınca "toparlandı" sayılır (PcKontrol.hazirTolerans ile aynı fikir). */
     private static final double TOPARLANMA_SURESI_TUT = 0.2;
     private static final double TOPARLANMA_EN_FAZLA = 3.0;
@@ -161,13 +162,19 @@ public class OtoAyarShooter extends LinearOpMode {
                     // k = {kP, kI, setNo}: setNo 0 = eski kF, 1 = yeni kF
                     double[] kf = k[2] < 0.5 ? kfEski : kfYeni;
                     for (int i = 0; i < volanlar.size(); i++) volanlar.get(i).kF = kf[i];
-                    return deneme(k[0], k[1], eskiKD);
+                    // Son karşılaştırmada eksik denemeyi ortalamaya katıp ayar kaydetme.
+                    double puan = deneme(k[0], k[1], eskiKD);
+                    return puan == BASARISIZ ? Double.NaN : puan;
                 }
             };
             double[] sonuc = OtoArama.karsilastir(tam,
                     new double[]{eskiKP, eskiKI, 0}, new double[]{arama.enIyi[0], arama.enIyi[1], 1}, 2);
-            if (Double.isNaN(sonuc[0])) return;
             hepsiDur();
+            if (!opModeIsActive()) return;
+            if (!Double.isFinite(sonuc[0]) || !Double.isFinite(sonuc[1])) {
+                ekran("Karsilastirma tamamlanamadi, ayar kaydedilmedi.", true);
+                return;
+            }
 
             boolean kabul = sonuc[1] < sonuc[0] * OtoArama.KAZANMA_PAYI;
             rapor.append(String.format("Eski ayar ortalama maliyet %.3f, yeni %.3f -> %s\n",
@@ -208,8 +215,10 @@ public class OtoAyarShooter extends LinearOpMode {
         for (int k = 0; k < 3; k++) {
             u[k] = kfEski * hedef * oran[k];
             asama = String.format("kF olcumu (%s): sabit guc %.3f", v.ad, u[k]);
-            r[k] = otur(v, u[k]);
-            if (Double.isNaN(r[k])) return Double.NaN;
+            double[] olcum = otur(v, u[k]);
+            if (olcum == null) return Double.NaN;
+            r[k] = olcum[0];
+            u[k] = olcum[1];
             rapor.append(String.format("%s: guc %.3f -> %.0f RPM\n", v.ad, u[k], r[k]));
         }
         // u = a + b * rpm (en küçük kareler)
@@ -218,7 +227,7 @@ public class OtoAyarShooter extends LinearOpMode {
             sxy += (r[k] - or) * (u[k] - ou);
             sxx += (r[k] - or) * (r[k] - or);
         }
-        if (sxx < 1 || r[1] < 300) {
+        if (sxx < 1 || sxy <= 0 || r[1] < 300) {
             rapor.append(v.ad + ": hiz olculemedi (enkoder?), kF degismedi\n");
             return kfEski;
         }
@@ -233,29 +242,31 @@ public class OtoAyarShooter extends LinearOpMode {
     }
 
     /** Sabit normalize güçte hız oturana kadar bekler (en az 1.5, en çok 6 sn); son 0.5 sn ortalaması. */
-    private double otur(Volan v, double u) {
+    private double[] otur(Volan v, double u) {
         ElapsedTime t = new ElapsedTime();
         List<double[]> gecmis = new ArrayList<double[]>();
         dongu.reset();
         while (opModeIsActive()) {
             olc();
-            v.motor.setPower(v.akimSinirla(u * Atici.NOMINAL_VOLT / volt));
+            double guc = v.akimSinirla(u * Atici.NOMINAL_VOLT / volt);
+            v.motor.setPower(guc);
             double s = t.seconds();
-            gecmis.add(new double[]{s, v.rpm});
+            // Akım sınırı ve 0..1 kırpmasından sonra motora gönderilen komutu 12 V'a çevir.
+            gecmis.add(new double[]{s, v.rpm, guc * volt / Atici.NOMINAL_VOLT});
             if (s > 1.0 && v.rpm < 100 && u > 0.2) {
                 rapor.append(v.ad + ": guc verildi ama donmuyor / enkoder okunmuyor. Durduruldu.\n");
-                hepsiDur();
-                return Double.NaN;
+                return null;
             }
-            if (s > 1.5) {
-                double eski = degerOnce(gecmis, s - 0.5);
-                if (Math.abs(v.rpm - eski) < 10 || s > 6) {
-                    return ortalama(gecmis, s - 0.5);
-                }
+            if (s > 1.5 && Math.abs(v.rpm - degerOnce(gecmis, s - 0.5)) < 10) {
+                return new double[]{ortalama(gecmis, s - 0.5, 1), ortalama(gecmis, s - 0.5, 2)};
+            }
+            if (s >= 6) {
+                ekran("kF olcumu kararsiz. Ayar kaydedilmedi.", true);
+                return null;
             }
             ekran("", false);
         }
-        return Double.NaN;
+        return null;
     }
 
     private static double degerOnce(List<double[]> g, double zaman) {
@@ -263,11 +274,11 @@ public class OtoAyarShooter extends LinearOpMode {
         return g.get(0)[1];
     }
 
-    private static double ortalama(List<double[]> g, double baslangic) {
+    private static double ortalama(List<double[]> g, double baslangic, int sutun) {
         double t = 0;
         int n = 0;
         for (double[] p : g) if (p[0] >= baslangic) {
-            t += p[1];
+            t += p[sutun];
             n++;
         }
         return n == 0 ? Double.NaN : t / n;
@@ -298,6 +309,9 @@ public class OtoAyarShooter extends LinearOpMode {
         }
         if (!opModeIsActive()) return Double.NaN;
 
+        // Oturmayan aday, toparlanma testi yapılmadan yüksek maliyet alır.
+        if (!yakinda || yakin.seconds() < 0.3) return BASARISIZ;
+
         double maliyet = 0;
         for (int vi = 0; vi < volanlar.size(); vi++) {
             Volan v = volanlar.get(vi);
@@ -326,6 +340,8 @@ public class OtoAyarShooter extends LinearOpMode {
                     adim(kP, kI, kD, vi);   // bu volan frenlenir, diğerleri PID'de
                 }
                 v.motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
+                if (!opModeIsActive()) return Double.NaN;
+                if (v.rpm > hedef - DUSUS_RPM) return BASARISIZ;
                 // Toparlanma
                 t.reset();
                 ElapsedTime icinde = new ElapsedTime();

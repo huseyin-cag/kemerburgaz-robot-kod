@@ -636,7 +636,7 @@ public abstract class OtonomTemel extends LinearOpMode {
         ElapsedTime besleme = new ElapsedTime();
         boolean basladi = false;
         dongu.reset();
-        nisanPid.sifirla();
+        nisan.sifirla();
         while (opModeIsActive()) {
             double dt = dt();
             sensorGuncelle();
@@ -648,7 +648,7 @@ public abstract class OtonomTemel extends LinearOpMode {
                     y = sase.getY();
                     konumVar = true;
                     atici.atisMesafesiAyarla(girisMesafesi(x, y));
-                    nisanPid.sifirla();
+                    nisan.sifirla();
                 }
                 konumuTut(x, y, Math.toRadians(hedefeAci(sase.getX(), sase.getY())), dt);
             } else {
@@ -680,9 +680,7 @@ public abstract class OtonomTemel extends LinearOpMode {
         aticiGuncelle(dt());   // ateş biter; shooter plandaki S durumuna döner
     }
 
-    /** Konumu (x, y) ve açıyı tutar; dönüşte en az kS gücü verir ki son 1-2 derece de kapansın. */
-    /** Nişan dönüşü (TeleOp ve otonom Git ile aynı ayarlı PID). */
-    private final DonusPid nisanPid = new DonusPid();
+    private final NisanKontrol nisan = new NisanKontrol();
 
     private void konumuTut(double x, double y, double aciRad, double dt) {
         double h = sase.aciRad();
@@ -701,21 +699,18 @@ public abstract class OtonomTemel extends LinearOpMode {
         double hata = aciRad - h;
         while (hata > Math.PI) hata -= 2 * Math.PI;
         while (hata < -Math.PI) hata += 2 * Math.PI;
-        nisanHatasi = Math.toDegrees(hata);
-        if (limelight.acik()) {
+        boolean llAcik = limelight.acik();
+        if (llAcik) {
             kameraGirdi.baglanti = true;
             kameraGirdi.shooter = true;
-            boolean onceGordu = Double.isFinite(kameraGirdi.llHata);
             limelight.izle(kameraGirdi, mavi);
-            boolean goruyor = Double.isFinite(kameraGirdi.llHata);
-            if (onceGordu != goruyor) nisanPid.sifirla();
-            if (goruyor) nisanHatasi = .35 * nisanHatasi + .65 * kameraGirdi.llHata;
         }
         double vh = sase.pinpoint.getHeadingVelocity(UnnormalizedAngleUnit.DEGREES);
-        double w = nisanPid.hesapla(nisanHatasi, vh, dt, PcKontrol.nisanTolerans, TUTMA_GUC);
-        nisanHazir = Math.abs(nisanHatasi) <= PcKontrol.nisanTolerans
-                && (!limelight.acik() || !Double.isFinite(kameraGirdi.llHata) || kameraGirdi.llHazir)
-                && Math.abs(vh) < RobotCekirdek.NISAN_DURMUS_DERECE_SN;
+        double w = nisan.guncelle(nisanNoktasi(sase.getX(), sase.getY()), Math.toDegrees(hata),
+                llAcik ? kameraGirdi.llHata : Double.NaN, kameraGirdi.llHazir,
+                Math.hypot(vx, vy), vh, dt, TUTMA_GUC);
+        nisanHatasi = nisan.hata;
+        nisanHazir = nisan.hazir;
         sase.surRobot(ileri, -sola, -w);   // surRobot: yan sağa (+), dönüş saat yönünde (+)
     }
 
@@ -847,7 +842,7 @@ public abstract class OtonomTemel extends LinearOpMode {
         if (asama.contains("ATES")) {
             HucreNisan.Nokta g = nisanNoktasi(sase.getX(), sase.getY());
             sb.append(String.format("Nisan    : %s hucre agzi (%.0f, %.0f), hata %+.1f derece -> %s\n",
-                    g.y >= 0 ? "UST" : "ALT", g.x, g.y, nisanHatasi, nisanHazir ? "HAZIR" : "DONUYOR"));
+                    g.y >= 0 ? "UST" : "ALT", g.x, g.y, nisanHatasi, nisan.durum));
             sb.append("           ").append(HucreNisan.ozet(g)).append('\n');
         }
         sb.append('\n');
