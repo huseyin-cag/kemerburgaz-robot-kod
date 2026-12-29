@@ -134,7 +134,7 @@ public class AkimKaydi {
             try {
                 List<String> adlar = new ArrayList<>();
                 for (Map.Entry<String, DcMotor> e : hw.dcMotor.entrySet()) {
-                    if (e.getValue() instanceof DcMotorEx && !adlar.contains(e.getKey())) {
+                    if (!"shooter1".equals(e.getKey()) && e.getValue() instanceof DcMotorEx && !adlar.contains(e.getKey())) {
                         adlar.add(e.getKey());
                     }
                 }

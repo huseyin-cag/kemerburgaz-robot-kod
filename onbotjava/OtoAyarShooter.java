@@ -100,17 +100,14 @@ public class OtoAyarShooter extends LinearOpMode {
     public void runOpMode() {
         aku = hardwareMap.voltageSensor.iterator().next();
         volanlar.add(new Volan("1. shooter (port 1)", "shooter2", Atici.SHOOTER2_ENKODER_TERS, Atici.SHOOTER2_YON, PcKontrol.kF));
-        if (!Atici.NEKTAR_SHOOTER_KAPALI) {
-            volanlar.add(new Volan("2. shooter (port 0)", "shooter1", Atici.SHOOTER1_ENKODER_TERS, Atici.SHOOTER1_YON, PcKontrol.kF2));
-        }
         hedef = Math.max(1500, Math.min(5000, PcKontrol.sabitNoktaRpm));
 
         while (opModeInInit()) {
             ekran("INIT: shooter'da TOP OLMASIN. START'a basinca ~2-3 dakika boyunca shooter "
                     + "kendi kendine hizlanip yavaslayacak (sase, feeder, intake calismaz).\n"
                     + String.format("Hedef RPM: %.0f (sabit atis noktasi RPM'i)\n", hedef)
-                    + String.format("Simdiki ayar: kP %.5f  kI %.5f  kD %.5f  kF %.6f  kF2 %.6f",
-                    PcKontrol.kP, PcKontrol.kI, PcKontrol.kD, PcKontrol.kF, PcKontrol.kF2), true);
+                    + String.format("Simdiki ayar: kP %.5f  kI %.5f  kD %.5f  kF %.6f",
+                    PcKontrol.kP, PcKontrol.kI, PcKontrol.kD, PcKontrol.kF), true);
             sleep(50);
         }
         if (isStopRequested()) return;
@@ -177,7 +174,6 @@ public class OtoAyarShooter extends LinearOpMode {
                 PcKontrol.kP = arama.enIyi[0];
                 PcKontrol.kI = arama.enIyi[1];
                 PcKontrol.kF = yeniKF[0];
-                if (volanlar.size() > 1) PcKontrol.kF2 = yeniKF[1];
                 PcKontrol.ayarlariKaydet();
             }
             gunlukYaz();

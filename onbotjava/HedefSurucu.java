@@ -368,7 +368,7 @@ public class HedefSurucu {
         double ehDerece = Math.toDegrees(aciFarki(hedefAci, h));
         double w = atis ? canliDonus : donusPid.hesapla(ehDerece, Math.toDegrees(vh), dt, aciTol, maxGuc());
 
-        boolean yakin = atis ? mesafe <= RobotCekirdek.ATIS_NOKTASI_YAKIN_MM
+        boolean yakin = atis ? mesafe <= (otonom ? konumTol : RobotCekirdek.ATIS_NOKTASI_YAKIN_MM)
                 : mesafe <= konumTol && Math.abs(ehDerece) <= aciTol;
         boolean durmus = Math.hypot(vx, vy) < (atis ? NisanKontrol.HIZ_MM_SN : DURMUS_HIZ_MM_SN)
                 && Math.abs(Math.toDegrees(vh)) < (atis ? NisanKontrol.DONUS_DERECE_SN : DURMUS_DONUS_DERECE_SN);
@@ -539,8 +539,8 @@ public class HedefSurucu {
      * zamanında yavaşlar; kazancı artırınca hedefin aşılması (robotta ölçüldü) böyle önlenir.
      * odoFren = 0 ise kapalı.
      */
-    private double yavaslamaSiniri(double u, double kalanMm, double tolMm) {
-        double fren = otonom ? 700 : PcKontrol.odoFren;
+    double yavaslamaSiniri(double u, double kalanMm, double tolMm) {
+        double fren = PcKontrol.odoFren;   // Oto Ayar - Şase, MESAFE araması her iki sürüşte geçerli.
         if (fren <= 0) {
             return u;
         }

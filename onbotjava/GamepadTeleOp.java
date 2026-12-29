@@ -16,10 +16,10 @@ import com.qualcomm.robotcore.util.ElapsedTime;
  *   Xbox kolu         PS kolu          İşlev
  *   Sol çubuk         Sol çubuk        hareket (ileri/geri/yana)
  *   Sağ çubuk (X)     Sağ çubuk (X)    dönüş
- *   RB                R1               shooter AÇ / KAPA (açıkken iki shooter hedef RPM'de döner)
+ *   RB                R1               shooter AÇ / KAPA (açıkken shooter hedef RPM'de döner)
  *   LT (basılı)       L2               ATEŞ (shooter açıksa): robot bulunduğu yarıdaki atış noktasına
  *                                      gider (hive karşısındaki duvar, arkası duvardan 5 cm), hive'a
- *                                      döner, ikisi de hızdayken feeder başlar, bırakınca durur.
+ *                                      döner, shooter hızdayken feeder başlar, bırakınca durur.
  *                                      Seri içinde RPM düşüşü feederı durdurmaz. Nişan kaybı durdurur.
  *                                      Yolda çubuğa dokunursan gitme iptal olur, yerinden nişan alır.
  *   LB                L1               intake aç / kapa

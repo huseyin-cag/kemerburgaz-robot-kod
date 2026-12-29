@@ -21,12 +21,13 @@ public class RobotCekirdek {
         public boolean intakeDegistir, sahaDegistir, aciSifirla;
         /** Onaylanan Limelight saha pozu (X mm, Y mm, açı derece). */
         public double[] kameraKonumu;
+        double[] llPoz;  // Yeni çok etiketli kamera karesi.
         public boolean llHazir;
         public double llHata = Double.NaN;
         /** Flower mek aç / kapa (bir kez basıldı). */
         public boolean flowerDegistir;
-        /** İki shooter birlikte / sadece 1. shooter (port 1) / sadece 2. shooter (port 0). */
-        public double rpmDegisim, rpm1Degisim, rpm2Degisim;
+        /** Shooter RPM değişimi (port 1). */
+        public double rpmDegisim, rpm1Degisim;
         /** Flower servosunu kaydır: işaret yönü verir (+ / -), bir basışta FlowerMek.KAYDIRMA_DERECE. */
         public double flowerKaydir;
         /** false ise robot durur (sayfa bağlantısı koptu vb.). */
@@ -172,7 +173,7 @@ public class RobotCekirdek {
     public static final boolean ATISA_GIT = true;
     /** Konum ve pencere uygunsa bu mesafede yerinde nişan alınır. */
     static final double ATIS_NOKTASI_YAKIN_MM = 40;
-    private static final double CANLI_NISAN_MM = 350;
+    static final double CANLI_NISAN_MM = 350;
     /**
      * Atış noktasına gidişin hata payı (mm, derece). Otonomdaki 10 mm / 1 derece yerine: varınca
      * açıyı zaten nişan düzeltiyor, 25 mm konum farkı atış mesafesinde ~%2 (RPM toleransı içinde).
@@ -188,7 +189,7 @@ public class RobotCekirdek {
     private static final double TEST_NOKTASI_TOLERANS_DERECE = 2;
     private boolean oncekiAtes = false;
     private boolean atisaGidiyor = false;
-    private boolean icNoktaDenendi;
+    private boolean icNoktaDenendi, nisanIptal;
 
     boolean atisaYaklasiyor() {
         return atisaGidiyor && oto.aktif();
@@ -236,9 +237,6 @@ public class RobotCekirdek {
             } else {
                 PcKontrol.hedefRpm1Degistir(g.rpm1Degisim);
             }
-        }
-        if (g.rpm2Degisim != 0) {
-            PcKontrol.hedefRpm2Degistir(g.rpm2Degisim);
         }
         if (g.flowerKaydir != 0) {
             // D-pad sol / sağ: flower servosunu kaydırır (FlowerMek.kaydir)
@@ -309,7 +307,10 @@ public class RobotCekirdek {
         // ---------- Ateşe basınca atış noktasına git ----------
         boolean atesBasildi = g.ates && !oncekiAtes;
         oncekiAtes = g.ates;
-        if (atesBasildi) icNoktaDenendi = false;
+        if (atesBasildi) {
+            icNoktaDenendi = false;
+            nisanIptal = false;
+        }
         // Sürücü veya sayfa iptalinden sonra aynı tetik basışında yeniden rota başlatma.
         if (g.ates && (surucuGirdisi || sayfaDur || g.ters || !g.baglanti || manuelMod
                 || g.kameraKonumu != null || !sase.pinpointHazir() || AtisNoktaTesti.testModu)) {
@@ -330,21 +331,26 @@ public class RobotCekirdek {
             double rx = sase.getX(), ry = sase.getY();
             boolean kilitte = !kilitAktif || Math.hypot(kilitX - rx, kilitY - ry) < 25;
             double[] n = null;
-            if (kilitte && !nisanNoktasi().aralikVar()) {
-                n = Saha.icAtisNoktasi(rx, ry, hedefX, hedefY, ustYari, flowerAcik);
+            if (kilitte && (!nisanNoktasi().aralikVar() || nisan.yenidenDene()
+                    || (!atesBasildi && !Saha.yerindenAtis(rx, ry, hedefX, hedefY, ustYari, flowerAcik, nisanNoktasi())))) {
+                n = Saha.icAtisNoktasi(rx, ry, hedefX, hedefY, ustYari, flowerAcik, nisan.yenidenDene());
                 // Uzak başlangıçta önce normal bölgeye git, varışta bir kez daha kontrol et.
                 icNoktaDenendi = n != null || !atesBasildi;
             }
             if (atesBasildi && n == null) {
-                double[] normal = atisNoktasi();
-                if (Math.hypot(normal[0] - rx, normal[1] - ry) > ATIS_NOKTASI_YAKIN_MM
-                        || !Saha.atisBolgesinde(rx, ry, hedefX, hedefY, ustYari)) {
-                    n = normal;
-                } else {
+                HucreNisan.Nokta hn = nisanNoktasi();
+                if (Saha.yerindenAtis(rx, ry, hedefX, hedefY, ustYari, flowerAcik, hn)) {
                     mesajYaz("Atis bolgesinde: yerinden nisan alip atiyor");
+                } else {
+                    n = atisNoktasi();
+                    if (Math.hypot(n[0] - rx, n[1] - ry) <= ATIS_NOKTASI_YAKIN_MM) {
+                        double[] ic = Saha.icAtisNoktasi(rx, ry, hedefX, hedefY, ustYari, flowerAcik);
+                        if (ic != null) n = ic;
+                    }
                 }
             }
             if (n != null) {
+                nisan.yeniBakis();
                 atisHedefi = n;
                 oto.noktayaGitGevsek(sase, n[0], n[1], n[2],
                         ATIS_NOKTASI_TOLERANS_MM, ATIS_NOKTASI_TOLERANS_DERECE);
@@ -354,10 +360,16 @@ public class RobotCekirdek {
             }
         }
 
+        // Yeni bakıştan sonra da doğrulanamıyorsa otomatik denemeyi sonlandır.
+        // Robotu kilitli bırakma, sürücü kontrolü ve yeni LT denemesi mümkün olsun.
+        if (g.ates && !nisanIptal && icNoktaDenendi && !oto.aktif() && nisan.yenidenDene()) {
+            nisanIptal = true;
+            mesajYaz("ODO/LL uyusmadi. Otomatik atis iptal, LT birakip tekrar dene.");
+        }
         // ---------- Nişan: ateşte robot hedefe döner ----------
         boolean yaklasma = atisaYaklasiyor()
                 && Math.hypot(atisHedefi[0] - sase.getX(), atisHedefi[1] - sase.getY()) <= CANLI_NISAN_MM;
-        nisanAktif = !manuelMod && g.ates && !g.ters && g.baglanti && hedefVar && atici != null
+        nisanAktif = !nisanIptal && !manuelMod && g.ates && !g.ters && g.baglanti && hedefVar && atici != null
                 && sase.pinpointHazir() && (!oto.aktif() || yaklasma);
         double nisanDonus = 0;
         boolean pencereVar = false;
@@ -374,7 +386,7 @@ public class RobotCekirdek {
             double vx = sase.pinpoint.getVelX(DistanceUnit.MM), vy = sase.pinpoint.getVelY(DistanceUnit.MM);
             boolean tutuyor = kilitAktif && !oto.aktif() && !surucuGirdisi && PcKontrol.kilitMaxGuc > 0
                     && !AtisNoktaTesti.testModu;
-            nisanDonus = -nisan.guncelle(hn, odoHata, g.llHata, g.llHazir,
+            nisanDonus = -nisan.izle(hn, odoHata, g, sase.getX(), sase.getY(), h,
                     nisanHedefAci, vx, vy, tutuyor, vh, dt, PcKontrol.odoMaxHiz);
             if (nisan.hareketli) nisan.cikisBolgesi(sase.getX(), sase.getY(), vx, vy, hedefX, hedefY, ustYari);
             nisanHatasi = nisan.hata;
@@ -397,8 +409,6 @@ public class RobotCekirdek {
         }
         sase.surusOrani = Math.max(EN_AZ_SURUS_ORANI,
                 Math.min(1.0, 1.0 - (ortalamaAkim - SIGORTA_KORUMA_A) * SIGORTA_KAZANC));
-        sase.shooterHizBekliyor = atici != null && g.baglanti && !g.ters
-                && (g.shooter || g.ates) && atici.hedefHiziBekliyor();
 
         // ---------- Şase ----------
         if (!g.baglanti || oto.aktif() || nisanAktif || manuelMod || !sase.pinpointHazir()
@@ -464,7 +474,9 @@ public class RobotCekirdek {
             // (RPM canlı mesafeye göre); bölgeden çıktıysa ya da nişan bozulduysa feeder bekler.
             atisBolgesinde = !hedefVar || !sase.pinpointHazir()
                     || Saha.atisBolgesinde(sase.getX(), sase.getY(), hedefX, hedefY, ustYari);
-            boolean macBolgesiDisinda = !AtisNoktaTesti.testModu && !atisBolgesinde;
+            boolean macBolgesiDisinda = !AtisNoktaTesti.testModu && (!atisBolgesinde
+                    || (nisanHazir && nisanAktif && !Saha.yerindenAtis(sase.getX(), sase.getY(),
+                            hedefX, hedefY, ustYari, flowerAcik, canliNisan)));
             atici.hareketliAtis = nisanAktif && nisan.hareketli;
             atici.beslemeBeklet = !manuelMod && g.ates && macBolgesiDisinda;
             atici.guncelle(dt, g.shooter, g.ates, g.ters, g.baglanti, nisanHazir, g.feederManuel);
@@ -589,9 +601,6 @@ public class RobotCekirdek {
         sb.append(String.format("Sigorta  : %.0f sn ortalama akim %.1f A (koruma %.0f A ustunde)  ->  surus %s\n",
                 SIGORTA_SUZGEC_SN, ortalamaAkim, SIGORTA_KORUMA_A,
                 sase.surusOrani < 0.999 ? String.format("%%%.0f'a KISILDI", sase.surusOrani * 100) : "tam guc"));
-        if (sase.shooterHizBekliyor) {
-            sb.append("Sase kalkisi: shooter hedef devri beklerken yumusak\n");
-        }
         if (beklemeKilidiAktif) {
             sb.append("Konum tutma: ACIK\n");
         }

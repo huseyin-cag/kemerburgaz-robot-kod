@@ -89,13 +89,10 @@ public class Sase {
                 SIGORTA_SUZGEC_SN, ortalamaAkim, SIGORTA_KORUMA_A, surusOrani * 100);
     }
 
-    /** Aktif shooter hedef devri beklerken şasenin güç artışına daha az pay verilir. */
-    public boolean shooterHizBekliyor;
 
     // Bir tekerin ve dört tekerin toplam güç artışı için saniyelik sınırlar.
     static final double TEK_TEKER_ARTIS = 2.5;
     private static final double TOPLAM_TEKER_ARTIS = 6.0;
-    private final double shooterRampaOrani;
     private final double[] hedefGuc = new double[4];
     private final double[] rampaGucu = new double[4];
     private long sonTekerKomutNs;
@@ -105,7 +102,6 @@ public class Sase {
     }
 
     public Sase(HardwareMap hw, boolean otonom) {
-        shooterRampaOrani = otonom ? 0.70 : 0.60;
         solOn = hw.get(DcMotorEx.class, "leftFront");
         solArka = hw.get(DcMotorEx.class, "leftBack");
         sagOn = hw.get(DcMotorEx.class, "rightFront");
@@ -233,8 +229,7 @@ public class Sase {
         long simdi = System.nanoTime();
         double dt = sonTekerKomutNs == 0 ? 0.02 : Math.min(0.05, (simdi - sonTekerKomutNs) / 1e9);
         sonTekerKomutNs = simdi;
-        double rampaDt = shooterHizBekliyor ? dt * shooterRampaOrani : dt;
-        tekerGucunuSinirla(rampaGucu, hedefGuc, rampaDt, artisSiniri);
+        tekerGucunuSinirla(rampaGucu, hedefGuc, dt, artisSiniri);
         gucYaz(0, solOn, rampaGucu[0]);
         gucYaz(1, solArka, rampaGucu[1]);
         gucYaz(2, sagOn, rampaGucu[2]);

@@ -127,14 +127,8 @@ public final class AtisTest {
         assert k.hazir && k.max < 0;
     }
 
-    private static void kurtarmaVeMotor() {
-        Atici.IntakeKurtarma k = new Atici.IntakeKurtarma();
-        assert k.guncelle(.75) == Atici.IntakeKurtarma.Asama.NORMAL;
-        assert k.guncelle(.06) == Atici.IntakeKurtarma.Asama.GERI;
-        assert k.guncelle(.14) == Atici.IntakeKurtarma.Asama.GERI;
-        assert k.guncelle(.02) == Atici.IntakeKurtarma.Asama.ILERI;
-        k.sifirla();
-        assert k.guncelle(.01) == Atici.IntakeKurtarma.Asama.NORMAL;
+    private static void kesintisizVeMotor() {
+        for (int i = 0; i < 200; i++) assert Atici.beslemeIzni(true, false, true, false);
         assert OtoAyarShooter.DUSUS_RPM == 70;
         Atici.Volan v = new Atici.Volan("test", "test", null, false);
         assert v.pidf(2900, .02, 12, PcKontrol.kF) == 1;
@@ -161,13 +155,51 @@ public final class AtisTest {
         assert !Atici.beslemeIzni(besle, true, false, false);
     }
 
+    private static void kontrol() {
+        double x = 0, y = Saha.HUCRE_GIRIS_Y + 1145;
+        HucreNisan.Nokta n = HucreNisan.hesapla(x, y, 0, 0, true);
+        assert Saha.yerindenAtis(x, y, 0, 0, true, false, n);
+        assert !Saha.yerindenAtis(x, y - 5, 0, 0, true, false, n);
+        assert !Saha.yerindenAtis(x, y + 80, 0, 0, true, true, n);
+        double[] yeni = Saha.icAtisNoktasi(x, y, 0, 0, true, false, true);
+        assert yeni != null && Math.hypot(yeni[0]-x, yeni[1]-y) >= 80;
+        NisanKontrol k = new NisanKontrol();
+        RobotCekirdek.Girdi g = new RobotCekirdek.Girdi();
+        g.llHazir = true;
+        g.llHata = 1;
+        for (int i=0; i<27; i++) {
+            k.izle(n, 10, g, x, y, Math.toRadians(-100), -Math.PI/2, 0, 0, true, 0, .02, 1);
+            assert !k.hazir;
+        }
+        assert k.yenidenDene();
+        g.llPoz = new double[]{x, y, -91};
+        for (int i=0; i<3; i++) {
+            k.izle(n, 10, g, x, y, Math.toRadians(-100), -Math.PI/2, 0, 0, true, 0, .02, 1);
+            assert k.hazir == (i == 2);
+        }
+        g.llHata = Double.NaN;
+        g.llPoz = null;
+        k.izle(n, 10, g, x, y, Math.toRadians(-100), -Math.PI/2, 0, 0, true, 0, .02, 1);
+        assert !k.hazir;
+        double eski = PcKontrol.odoFren;
+        HedefSurucu tele = new HedefSurucu(), oto = new HedefSurucu(true);
+        for (double fren : new double[]{300, 900}) {
+            PcKontrol.odoFren = fren;
+            double beklenen = Math.sqrt(2 * fren * 300) / HedefSurucu.GUC_BASINA_HIZ_MM_SN;
+            assert tele.yavaslamaSiniri(1, 310, 20) == beklenen;
+            assert oto.yavaslamaSiniri(1, 310, 20) == beklenen;
+        }
+        PcKontrol.odoFren = eski;
+    }
+
     public static void main(String[] args) {
         if (!AtisTest.class.desiredAssertionStatus()) throw new IllegalStateException("java -ea");
+        kontrol();
         geometri();
         nisan();
         seri();
         hareket();
-        kurtarmaVeMotor();
+        kesintisizVeMotor();
         System.out.println("Nisan, kamera, hareket ve kesintisiz dort top: OK");
     }
 }

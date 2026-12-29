@@ -13,13 +13,72 @@ final class NisanKontrol {
     private final DonusPid pid = new DonusPid();
     private boolean kamera;
     boolean hazir;
+    private boolean uyusmazlik;
+    private int pozSayisi;
+    private double bekleme, sonFark, sonX, sonY, aciDuzeltme, pozYasi;
+
+    boolean yenidenDene() { return uyusmazlik && bekleme >= 0.5; }
+
+    // Kalıcı odometriyi değiştirme. Üç bağımsız ve tutarlı pozdan sadece bu nişana
+    // özel açı farkı al. XY uzaksa veya kamera hedef açısını doğrulamıyorsa reddet.
+    private void dogrula(double[] p, HucreNisan.Nokta n, double x, double y, double h, double ll) {
+        double fark = Math.IEEEremainder(p[2] - Math.toDegrees(h), 360);
+        double hata = Math.toDegrees(Math.atan2(n.y - p[1], n.x - p[0]))
+                + RobotCekirdek.ATIS_YONU_DERECE - p[2];
+        if (!(Math.hypot(p[0] - x, p[1] - y) <= 50 && Math.abs(fark) <= 15
+                && Math.abs(Math.IEEEremainder(hata - ll, 360)) <= PcKontrol.nisanTolerans)) {
+            pozSayisi = 0;
+            aciDuzeltme = 0;
+            return;
+        }
+        if (Math.abs(fark - sonFark) > 1 || Math.hypot(p[0] - sonX, p[1] - sonY) > 20) pozSayisi = 0;
+        sonX = p[0]; sonY = p[1]; sonFark = fark;
+        if (++pozSayisi >= 3) aciDuzeltme = fark;
+    }
+
+    double izle(HucreNisan.Nokta n, double odo, RobotCekirdek.Girdi g, double x, double y,
+                double h, double yon, double vx, double vy, boolean kilit, double vh, double dt, double maxGuc) {
+        boolean durdu = Math.hypot(vx, vy) < 25 && Math.abs(vh) < 3;
+        pozYasi += dt;
+        if (pozYasi > .14 || !durdu || !Double.isFinite(g.llHata)) {
+            pozSayisi = 0;
+            if (aciDuzeltme != 0) uyusmazlik = true;
+            aciDuzeltme = 0;
+        }
+        if (durdu && g.llPoz != null && (uyusmazlik || aciDuzeltme != 0)) {
+            dogrula(g.llPoz, n, x, y, h, g.llHata);
+            pozYasi = 0;
+        }
+        boolean kayip = uyusmazlik && !Double.isFinite(g.llHata);
+        double w = guncelle(n, Math.IEEEremainder(odo - aciDuzeltme, 360), g.llHata, g.llHazir,
+                yon, vx, vy, kilit, vh, dt, maxGuc);
+        if (kayip || uyusmazlik) {
+            uyusmazlik = true;
+            hazir = false;
+            bekleme = durdu ? bekleme + dt : 0;
+            durum = yenidenDene() ? "POZ DOGRULANAMADI" : "ODO/LL KONTROL";
+        } else {
+            bekleme = 0;
+            if (aciDuzeltme == 0) pozSayisi = 0;
+        }
+        return w;
+    }
     String durum = "KAPALI";
     double hata, min, max, hiz;
+
+    void yeniBakis() {
+        boolean dogrulamaGerekli = uyusmazlik;
+        sifirla();
+        uyusmazlik = dogrulamaGerekli;
+    }
 
     void sifirla() {
         pid.sifirla();
         hazir = false;
         durum = "KAPALI";
+        uyusmazlik = false;
+        bekleme = aciDuzeltme = pozYasi = 0;
+        pozSayisi = 0;
         sonVx = Double.NaN;
         hareketli = false;
         hata = min = max = hiz = Double.NaN;
@@ -61,6 +120,7 @@ final class NisanKontrol {
                     double yon, double vx, double vy, boolean kilit, double vh, double dt, double maxGuc) {
         hazir = false;
         hiz = Math.hypot(vx, vy);
+        uyusmazlik = false;
         boolean onceHareketli = hareketli;
         boolean sakin = dt > 0 && dt <= 0.10 && Math.hypot(vx - sonVx, vy - sonVy) <= IVME_MM_SN2 * dt;
         sonVx = kilit ? vx : Double.NaN;
@@ -101,6 +161,7 @@ final class NisanKontrol {
             ust = Math.min(ust, ll + tol);
             if (alt > ust) {
                 pid.sifirla();
+                uyusmazlik = true;
                 durum = "ODO/LL UYUSMUYOR";
                 // Hız telafisi kameranın görüş onayıyla bağdaşmıyorsa yine de
                 // statik hedefe yönel, fakat bu çevrimde top verme.

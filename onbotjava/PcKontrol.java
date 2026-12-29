@@ -64,7 +64,6 @@ public class PcKontrol {
             + "<Robot type=\"FirstInspires-FTC\">\n"
             + "    <LynxUsbDevice name=\"Control Hub Portal\" serialNumber=\"(embedded)\" parentModuleAddress=\"173\">\n"
             + "        <LynxModule name=\"Expansion Hub " + EXPANSION_HUB_ADRESI + "\" port=\"" + EXPANSION_HUB_ADRESI + "\">\n"
-            + "            <goBILDA5202SeriesMotor name=\"shooter1\" port=\"0\" />\n"
             + "            <goBILDA5202SeriesMotor name=\"shooter2\" port=\"1\" />\n"
             + "            <RevRoboticsUltraplanetaryHDHexMotor name=\"feeder\" port=\"2\" />\n"
             + "            <RevRoboticsUltraplanetaryHDHexMotor name=\"intake\" port=\"3\" />\n"
@@ -87,8 +86,6 @@ public class PcKontrol {
 
     /** Hedef shooter hızı (RPM). Klavye: ↑ ↓ ±100, PageUp PageDown ±500. */
     public static volatile double hedefRpm = 2900;
-    /** Port 0'daki ikinci shooter'ın hedef hızı (RPM). 0 olursa "hazır" hiç gelmez, feeder beslemez. */
-    public static volatile double hedefRpm2 = 2900;
     /**
      * PIDF katsayıları. Çıkış motor gücüdür (0..1), hata RPM cinsindendir.
      * 2026-12-03 robotta ölçüldü: kF yalnız-ileri-besleme ile 2500-3300 RPM arasında
@@ -100,8 +97,6 @@ public class PcKontrol {
     public static volatile double kD = 0.0;
     /** İleri besleme: 1 RPM için gereken güç, 12 V'a normalize (Atici 12/akü ile çarpar). */
     public static volatile double kF = 0.000275;
-    /** 2. shooter'ın (port 0) ileri beslemesi; bu motor aynı hız için daha fazla güç istiyor. */
-    public static volatile double kF2 = 0.000294;
     /**
      * Shooter hızı hedefin bu kadar altına kadar inmişse "hazır" sayılır, feeder çalışır.
      * 2026-12-05: 150'den 50'ye. 150'de 2. top volan 2900'e dönmeden (~2780 RPM) atıldı ve
@@ -531,22 +526,15 @@ public class PcKontrol {
         return v;
     }
 
-    /** İki shooter'ın hedefini birlikte değiştirir. */
+    /** Shooter hedefini değiştirir. */
     public static void hedefRpmDegistir(double fark) {
         hedefRpm = Math.max(0, Math.min(7000, hedefRpm + fark));
-        hedefRpm2 = Math.max(0, Math.min(7000, hedefRpm2 + fark));
         ayarlariKaydet();
     }
 
     /** Sadece 1. shooter'ın (port 1) hedefini değiştirir. */
     public static void hedefRpm1Degistir(double fark) {
         hedefRpm = Math.max(0, Math.min(7000, hedefRpm + fark));
-        ayarlariKaydet();
-    }
-
-    /** Sadece 2. shooter'ın (port 0) hedefini değiştirir. */
-    public static void hedefRpm2Degistir(double fark) {
-        hedefRpm2 = Math.max(0, Math.min(7000, hedefRpm2 + fark));
         ayarlariKaydet();
     }
 
@@ -562,12 +550,10 @@ public class PcKontrol {
         try {
             Properties p = new Properties();
             p.setProperty("hedefRpm", String.valueOf(hedefRpm));
-            p.setProperty("hedefRpm2", String.valueOf(hedefRpm2));
             p.setProperty("kP", String.valueOf(kP));
             p.setProperty("kI", String.valueOf(kI));
             p.setProperty("kD", String.valueOf(kD));
             p.setProperty("kF", String.valueOf(kF));
-            p.setProperty("kF2", String.valueOf(kF2));
             p.setProperty("hazirTolerans", String.valueOf(hazirTolerans));
             p.setProperty("sabitNoktaRpm", String.valueOf(sabitNoktaRpm));
             p.setProperty("sabitRpmSurumu", String.valueOf(SABIT_RPM_SURUMU));
@@ -638,7 +624,6 @@ public class PcKontrol {
             boolean eskiShooter = oku(p, "shooterSurumu", 0) < SHOOTER_AYAR_SURUMU;
             if (!eskiShooter) {
                 hedefRpm = oku(p, "hedefRpm", hedefRpm);
-                hedefRpm2 = oku(p, "hedefRpm2", hedefRpm2);
             }
             boolean eskiTolerans = oku(p, "toleransSurumu", 0) < TOLERANS_AYAR_SURUMU;
             if (!eskiShooter && !eskiTolerans) {
@@ -652,7 +637,6 @@ public class PcKontrol {
             kI = oku(p, "kI", kI);
             kD = oku(p, "kD", kD);
             kF = oku(p, "kF", kF);
-            kF2 = oku(p, "kF2", kF2);
             dususEsigi = oku(p, "dususEsigi", dususEsigi);
             hizlanmaSuresi = oku(p, "hizlanmaSuresi", hizlanmaSuresi);
             beslemeSuresi = oku(p, "beslemeSuresi", beslemeSuresi);
@@ -986,12 +970,10 @@ public class PcKontrol {
     /** /set?rpm=..&kp=..&ki=..&kd=..&kf=..&hazir=..&dusus=..&hs=..&bs=..&ts=..&autof=1 */
     private static void ayarKomutu(Map<String, String> q) {
         if (q.containsKey("rpm")) hedefRpm = sinirla(sayi(q.get("rpm"), hedefRpm), 0, 7000);
-        if (q.containsKey("rpm2")) hedefRpm2 = sinirla(sayi(q.get("rpm2"), hedefRpm2), 0, 7000);
         if (q.containsKey("kp")) kP = Math.max(0, sayi(q.get("kp"), kP));
         if (q.containsKey("ki")) kI = Math.max(0, sayi(q.get("ki"), kI));
         if (q.containsKey("kd")) kD = Math.max(0, sayi(q.get("kd"), kD));
         if (q.containsKey("kf")) kF = Math.max(0, sayi(q.get("kf"), kF));
-        if (q.containsKey("kf2")) kF2 = Math.max(0, sayi(q.get("kf2"), kF2));
         if (q.containsKey("snr")) sabitNoktaRpm = sinirla(sayi(q.get("snr"), sabitNoktaRpm), 0, 7000);
         if (q.containsKey("hazir")) hazirTolerans = Math.max(1, sayi(q.get("hazir"), hazirTolerans));
         if (q.containsKey("nt")) nisanTolerans = sinirla(sayi(q.get("nt"), nisanTolerans), 0.5, 10);
@@ -1148,12 +1130,10 @@ public class PcKontrol {
                 .append(",\"hata\":").append(js(RobotLog.getGlobalErrorMsg()))
                 .append(",\"uyari\":").append(js(uyariMetni()))
                 .append(",\"ayar\":{\"rpm\":").append(sayiJs(hedefRpm))
-                .append(",\"rpm2\":").append(sayiJs(hedefRpm2))
                 .append(",\"kp\":").append(sayiJs(kP))
                 .append(",\"ki\":").append(sayiJs(kI))
                 .append(",\"kd\":").append(sayiJs(kD))
                 .append(",\"kf\":").append(sayiJs(kF))
-                .append(",\"kf2\":").append(sayiJs(kF2))
                 .append(",\"hazir\":").append(sayiJs(hazirTolerans))
                 .append(",\"snr\":").append(sayiJs(sabitNoktaRpm))
                 .append(",\"nt\":").append(sayiJs(nisanTolerans))

@@ -150,7 +150,7 @@ public class MacKaydi {
         yazici.println(String.format(Locale.US, "%.2f,%.0f,%.0f,%.1f,%.0f,%.0f,%.0f,%.0f,%d,%d,%.2f,%.1f,%.1f,%s,%s,%d,%d,%.2f,%.2f,%.2f,%.2f,%s,%s,%.2f,%.1f",
                 t, sase.getX(), sase.getY(), sase.aciDerece(),
                 atici == null ? 0 : atici.rpm1(), atici == null ? PcKontrol.hedefRpm : atici.hedef1(),
-                atici == null ? 0 : atici.rpm2(), atici == null ? PcKontrol.hedefRpm2 : atici.hedef2(),
+                0, 0, // Eski CSV okuyucuları için boş ikinci motor sütunları.
                 atici != null && atici.besliyor() ? 1 : 0,
                 atici == null ? 0 : atici.atisSayisi(),
                 atici == null ? 0 : atici.volt(),

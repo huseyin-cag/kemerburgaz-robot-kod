@@ -64,7 +64,6 @@ public class PcShooterTesti extends OpMode {
     private final Atici.RpmCukuru atisSayaci = new Atici.RpmCukuru();
     private double sonToparlanma = -1;
     private boolean toparlaniyor;
-    private final Atici.IntakeKurtarma intakeKurtarma = new Atici.IntakeKurtarma();
     private String mesaj = "";
 
     @Override
@@ -169,7 +168,6 @@ public class PcShooterTesti extends OpMode {
                     toparlanmaSayac.reset();
                 }
                 if ((besliyor || toparlaniyor) && atisSayaci.guncelle(rpm, hedef)) {
-                    intakeKurtarma.sifirla();
                     atisSayisi++;
                 }
                 if (besliyor) {
@@ -188,24 +186,10 @@ public class PcShooterTesti extends OpMode {
         }
 
         if (!atesModu || ters || !shooterAcik) {
-            intakeKurtarma.sifirla();
             atisSayaci.sifirla();
             toparlaniyor = false;
         }
         boolean feederManuel = baglanti && !ters && PcKontrol.basili("KeyH");
-        if (!ters && !feederManuel && atesModu && besliyor && fGuc > 0 && iGuc > 0) {
-            Atici.IntakeKurtarma.Asama kurtarma = intakeKurtarma.guncelle(dt);
-            if (kurtarma == Atici.IntakeKurtarma.Asama.GERI) {
-                iGuc = -Math.min(iGuc, Atici.INTAKE_KURTARMA_GERI_GUC);
-                fGuc = 0;
-                mod = "ATES - INTAKE KURTARMA: GERI";
-            } else if (kurtarma == Atici.IntakeKurtarma.Asama.ILERI) {
-                mod = "ATES - INTAKE KURTARMA: ILERI";
-            }
-        } else {
-            intakeKurtarma.beklet();
-        }
-
         // H basılıyken feeder tek başına ileri döner (yön ve güç kontrolü için).
         if (feederManuel) {
             fGuc = PcKontrol.feederGucu;

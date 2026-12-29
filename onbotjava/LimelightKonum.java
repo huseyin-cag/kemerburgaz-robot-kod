@@ -88,6 +88,7 @@ final class LimelightKonum {
 
     void izle(RobotCekirdek.Girdi g, boolean mavi) {
         g.llHata = Double.NaN;
+        g.llPoz = null;
         g.llHazir = false;
         if (kamera == null || !g.baglanti || !g.shooter || g.ters) {
             kaybet();
@@ -129,6 +130,8 @@ final class LimelightKonum {
                 }
                 sonNs = simdi;
                 grup = yeni;
+                // Yalnız yeni kareler. Tek etiket otomatik poz doğrulaması için yeterli değil.
+                if (r.getBotposeTagCount() >= 2) g.llPoz = sahaPozu(r.getBotpose());
                 double tol = PcKontrol.nisanTolerans;
                 merkezKare = Math.abs(ham) <= tol && Math.abs(hata) <= tol ? merkezKare + 1 : 0;
             }
@@ -138,6 +141,15 @@ final class LimelightKonum {
         } catch (RuntimeException e) {
             kaybet();
         }
+    }
+
+    private static double[] sahaPozu(Pose3D poz) {
+        if (poz == null) return null;
+        Position p = poz.getPosition().toUnit(DistanceUnit.MM);
+        double aci = poz.getOrientation().getYaw(AngleUnit.DEGREES);
+        if (!(Math.abs(p.x) <= Saha.YARI_MM && Math.abs(p.y) <= Saha.YARI_MM
+                && Math.abs(p.z) <= 250 && Double.isFinite(aci))) return null;
+        return new double[]{p.x, p.y, aci};
     }
 
     private void kaybet() {
@@ -171,15 +183,10 @@ final class LimelightKonum {
             if (kare.getBotposeTagCount() < 1 || poz == null) {
                 return reddet("Saha pozu yok: Full 3D, BIOBUZZ haritasi ve montaji kontrol et");
             }
-            // Harita merkezi saha merkezi, +X Blue duvarı, +Y seyirciden uzağa.
-            Position p = poz.getPosition().toUnit(DistanceUnit.MM);
-            double aci = poz.getOrientation().getYaw(AngleUnit.DEGREES);
-            if (!(Math.abs(p.x) <= Saha.YARI_MM && Math.abs(p.y) <= Saha.YARI_MM
-                    && Math.abs(p.z) <= 250 && Double.isFinite(aci))) {
-                return reddet("Saha pozu sinir disi");
-            }
-            durum = String.format("AprilTag pozu X %.0f Y %.0f aci %.1f", p.x, p.y, aci);
-            return new double[]{p.x, p.y, aci};
+            double[] p = sahaPozu(poz);
+            if (p == null) return reddet("Saha pozu sinir disi");
+            durum = String.format("AprilTag pozu X %.0f Y %.0f aci %.1f", p[0], p[1], p[2]);
+            return p;
         } catch (RuntimeException e) {
             return reddet("Kamera verisi okunamadi");
         }

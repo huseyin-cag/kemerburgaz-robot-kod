@@ -13,18 +13,13 @@ import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
 import java.util.List;
 
 /**
- * İki shooter + feeder + intake (hepsi Expansion Hub'da).
- *   Port 1 "shooter2" : 1. shooter, goBILDA 6000 RPM, enkoderli -> hedef: PcKontrol.hedefRpm
- *   Port 0 "shooter1" : 2. shooter, goBILDA 6000 RPM, enkoderli -> hedef: PcKontrol.hedefRpm2
- *                       (nektar shooter; NEKTAR_SHOOTER_KAPALI = true iken hiç çalışmaz)
+ * Shooter, feeder ve intake (Expansion Hub).
+ *   Port 1 "shooter2" : tek shooter, goBILDA 6000 RPM, enkoderli.
  *   Port 2 "feeder"   : REV HD Hex 12:1
  *   Port 3 "intake"   : REV HD Hex 5:1
  *
- * Her shooter kendi hızını kendi PIDF'iyle tutar (katsayılar ortak, sayfadan ayarlanır).
- *
- *   shooter : basılıyken iki shooter birlikte hedef RPM'lerine hızlanır
- *   ateş    : basılıyken shooter'lar döner; İKİSİ DE hedefe ulaşınca feeder başlar ve
- *             nişan ve bölge izni sürdükçe top aralarında hız düşse bile durmaz.
+ *   shooter : PIDF ile hedef RPM'e hızlanır.
+ *   ateş    : hız ve nişan onayından sonra kesintisiz besler.
  *   intake  : aç/kapa (%80). Shooter dönerken (hızlanma ya da ateş) intake gücü
  *             "shooter açıkken intake gücü"ne düşer (sayfadan, varsayılan 0.8);
  *             ateşte intake kapalı olsa bile bu güçle çalışır.
@@ -35,12 +30,9 @@ public class Atici {
     // ---------------- AYARLA ----------------
     public static final boolean SHOOTER_ENKODER_VAR = true;
     public static final double SHOOTER_TIK_PER_TUR = 28.0;   // goBILDA 6000 RPM (1:1)
-    /** Port 0 (2. shooter): topu atan yönde dönmüyorsa çevir. */
-    public static final DcMotorSimple.Direction SHOOTER1_YON = DcMotorSimple.Direction.REVERSE;
     /** Port 1 (1. shooter): topu atan yönde dönmüyorsa çevir. */
     public static final DcMotorSimple.Direction SHOOTER2_YON = DcMotorSimple.Direction.FORWARD;
     /** Shooter doğru dönerken RPM eksi okunuyorsa true (kablo ters lehimliyse). */
-    public static final boolean SHOOTER1_ENKODER_TERS = false;
     public static final boolean SHOOTER2_ENKODER_TERS = false;
     /** Intake topu içeri alan yönde dönmüyorsa çevir. */
     public static final DcMotorSimple.Direction INTAKE_YON = DcMotorSimple.Direction.FORWARD;
@@ -53,13 +45,6 @@ public class Atici {
     public static final double NOMINAL_VOLT = 12.0;
     /** kI yalnızca hata bu kadar RPM'in altındayken biriktirir. */
     public static final double I_BOLGE_RPM = 150;
-    /**
-     * Nektar shooter'ı (port 0 "shooter1", 2. shooter, hedefRpm2) iptal: motoru hiç güç almaz
-     * (ters tuşunda da), feeder yalnızca 1. shooter'ın hızını bekler. 2026-12-05: iki shooter
-     * birlikte akü gerilimini ~9 V'a düşürüyordu. Geri açmak için false yap.
-     */
-    public static final boolean NEKTAR_SHOOTER_KAPALI = true;
-
     /** Bir shooter motoru ve onun hız kontrolü. */
     static final class Volan {
         final String ad;
@@ -134,7 +119,6 @@ public class Atici {
     private double feederYazilan = Double.NaN, intakeYazilan = Double.NaN;
 
     private final Volan shooterA;   // port 1, 1. shooter
-    private final Volan shooterB;   // port 0, 2. shooter
     private final DcMotorEx feeder, intake;
     private final VoltageSensor aku;
     /** Hub'ların kendi ölçtüğü akım (sigortayı izlemek için): Control Hub ve Expansion Hub. */
@@ -167,14 +151,12 @@ public class Atici {
         // Her OpMode atış noktası testi KAPALI başlar (TeleOp'ta açık kalan test RPM'i otonoma geçmesin).
         AtisNoktaTesti.oturumBasladi();
         DcMotorEx a = hw.get(DcMotorEx.class, "shooter2");
-        DcMotorEx b = hw.get(DcMotorEx.class, "shooter1");
         feeder = hw.get(DcMotorEx.class, "feeder");
         intake = hw.get(DcMotorEx.class, "intake");
         a.setDirection(SHOOTER2_YON);
-        b.setDirection(SHOOTER1_YON);
         feeder.setDirection(FEEDER_YON);
         intake.setDirection(INTAKE_YON);
-        DcMotorEx[] hepsi = {a, b, feeder, intake};
+        DcMotorEx[] hepsi = {a, feeder, intake};
         for (DcMotorEx m : hepsi) {
             m.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
             // Gücü biz hesaplıyoruz; enkoderler yine okunur.
@@ -182,11 +164,9 @@ public class Atici {
             m.setPower(0);
         }
         a.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);   // volanlar serbest yavaşlasın
-        b.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
         intake.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
         feeder.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         shooterA = new Volan("1. shooter (port 1)", "shooter2", a, SHOOTER2_ENKODER_TERS);
-        shooterB = new Volan("2. shooter (port 0)", "shooter1", b, SHOOTER1_ENKODER_TERS);
         aku = hw.voltageSensor.iterator().next();
         volt = aku.getVoltage();
         hublar = hw.getAll(LynxModule.class);
@@ -273,7 +253,7 @@ public class Atici {
         return atisSayisi;
     }
 
-    /** Son hızlanmada iki shooter'ın hedefe ulaşma süresi (sn); henüz ulaşmadıysa -1. */
+    /** Son hızlanmada shooter'ın hedefe ulaşma süresi (sn); henüz ulaşmadıysa -1. */
     public double hazirOlmaSuresi() {
         return hazirOlmaSuresi;
     }
@@ -281,11 +261,6 @@ public class Atici {
     /** 1. shooter (port 1) ölçülen RPM. */
     public double rpm1() {
         return shooterA.rpm;
-    }
-
-    /** 2. shooter (port 0) ölçülen RPM. */
-    public double rpm2() {
-        return shooterB.rpm;
     }
 
     public double volt() {
@@ -369,24 +344,8 @@ public class Atici {
         return atisMesafesi >= 0 ? "sayfa x balistik carpan" : "sayfadaki hedef RPM";
     }
 
-    /** 2. shooter'ın (port 0) şu anki hedefi (mesafe ölçeklemesi dahil); iptalse 0. */
-    public double hedef2() {
-        return NEKTAR_SHOOTER_KAPALI ? 0 : hedefRpm(PcKontrol.hedefRpm2);
-    }
-
-    /** Shooter komutu açıkken şaseye geçici kalkış payını azaltması için bildirilir. */
-    public boolean hedefHiziBekliyor() {
-        double hedef = hedef1();
-        return hedef > 0 && !shooterHazir(shooterA, hedef);
-    }
-
     private static boolean shooterHazir(Volan volan, double hedef) {
         return hedef > 0 && Math.abs(volan.rpm - hedef) <= PcKontrol.hazirTolerans;
-    }
-
-    /** Mesafe uyarıları için sayfadaki en yüksek hedef (iptal edilen shooter sayılmaz). */
-    private static double enYuksekSayfaRpm() {
-        return NEKTAR_SHOOTER_KAPALI ? PcKontrol.hedefRpm : Math.max(PcKontrol.hedefRpm, PcKontrol.hedefRpm2);
     }
 
     private double hedefRpm(double sayfadaki) {
@@ -405,55 +364,8 @@ public class Atici {
 
     private boolean sonNisanHazir = true;
     private boolean sonFeederManuel = false;
-    private final IntakeKurtarma intakeKurtarma = new IntakeKurtarma();
-    static final double INTAKE_KURTARMA_GERI_GUC = 0.55;
-
-    static final class IntakeKurtarma {
-        private static final double TOP_ARASI_SN = 0.50;
-        private static final double GECIKME_TOLERANSI_SN = 0.30;
-        private static final double GERI_SN = 0.15;
-        private static final double ILERI_SN = 0.50;
-        private static final int MAX_DENEME = 3;
-        enum Asama { NORMAL, GERI, ILERI }
-
-        private Asama asama = Asama.NORMAL;
-        private double sure;
-        private int deneme;
-
-        Asama guncelle(double dt) {
-            if (asama == Asama.NORMAL && deneme >= MAX_DENEME) return asama;
-            sure += dt;
-            if (asama == Asama.GERI) {
-                if (sure >= GERI_SN) gec(Asama.ILERI);
-            } else {
-                double bekleme = asama == Asama.ILERI ? ILERI_SN : TOP_ARASI_SN + GECIKME_TOLERANSI_SN;
-                if (sure >= bekleme) {
-                    if (deneme < MAX_DENEME) {
-                        deneme++;
-                        gec(Asama.GERI);
-                    } else {
-                        beklet();
-                    }
-                }
-            }
-            return asama;
-        }
-
-        // Nişan veya hız beklerken yarım kalan darbeyi iptal et, hakkı yenileme.
-        void beklet() {
-            gec(Asama.NORMAL);
-        }
-
-        void sifirla() {
-            deneme = 0;
-            beklet();
-        }
-
-        private void gec(Asama yeniAsama) {
-            asama = yeniAsama;
-            sure = 0;
-        }
-    }
+    // Otomatik sıkışma kurtarması kapatıldı. RPM sayacı top kaçırınca
+    // feeder durmasın ve intake ters dönmesin. Elle ters komutu korunur.
 
     /**
      * @param nisanHazir robot hedefe döndü mü; feeder ancak shooter'lar hızdayken VE nişan
@@ -485,13 +397,10 @@ public class Atici {
             voltSayac.reset();
         }
         shooterA.olc();
-        shooterB.olc();
 
         double hedefA = hedef1();
-        double hedefB = hedef2();
-        double aGuc = 0, bGuc = 0, fGuc = 0;
+        double aGuc = 0, fGuc = 0;
         double iGuc = intakeAcik ? INTAKE_NORMAL_GUC : 0;
-        IntakeKurtarma.Asama kurtarma = IntakeKurtarma.Asama.NORMAL;
 
         if (!baglanti) {
             iGuc = 0;
@@ -499,7 +408,6 @@ public class Atici {
             kapat();
         } else if (ters) {
             aGuc = -TERS_SHOOTER_GUC;
-            bGuc = NEKTAR_SHOOTER_KAPALI ? 0 : -TERS_SHOOTER_GUC;
             fGuc = -1.0;
             iGuc = -1.0;
             durum = "TERS";
@@ -511,12 +419,7 @@ public class Atici {
                 hazirOlmaSuresi = -1;
             }
             aGuc = shooterA.pidf(hedefA, dt, volt, PcKontrol.kF);    // port 1
-            // port 0 (nektar shooter): iptalse hiç güç verilmez ve hazır sayılır
-            bGuc = NEKTAR_SHOOTER_KAPALI ? 0 : shooterB.pidf(hedefB, dt, volt, PcKontrol.kF2);
-            boolean aHazir = shooterHazir(shooterA, hedefA);
-            boolean bHazir = NEKTAR_SHOOTER_KAPALI
-                    || shooterHazir(shooterB, hedefB);
-            boolean hazir = aHazir && bHazir;
+            boolean hazir = shooterHazir(shooterA, hedefA);
             if (hazir && hazirOlmaSuresi < 0) {
                 hazirOlmaSuresi = hazirSayac.seconds();
             }
@@ -529,42 +432,27 @@ public class Atici {
             if (ates) {
                 // İlk top ve nişan kaybından sonraki yeni seri için RPM doğrula.
                 // Sayacın 70/35 RPM eşikleri yalnızca sayım içindir.
-                boolean hizUygun = !hareketliAtis || (hareketRpmUygun(shooterA.rpm, hedefA)
-                        && (NEKTAR_SHOOTER_KAPALI || hareketRpmUygun(shooterB.rpm, hedefB)));
+                boolean hizUygun = !hareketliAtis || hareketRpmUygun(shooterA.rpm, hedefA);
                 besliyor = beslemeIzni(besliyor, hazir, nisanHazir && hizUygun, beslemeBeklet);
                 if (besliyor) {
                     fGuc = PcKontrol.feederGucu;
-                    if (fGuc > 0) atisSay(hedefA, hedefB);
+                    if (fGuc > 0) atisSay(hedefA);
                     else sayac.sifirla();
-                    if (!sonFeederManuel && iGuc > 0 && fGuc > 0) {
-                        kurtarma = intakeKurtarma.guncelle(dt);
-                        if (kurtarma == IntakeKurtarma.Asama.GERI) {
-                            iGuc = -Math.min(iGuc, INTAKE_KURTARMA_GERI_GUC);
-                            fGuc = 0;   // Sadece kurtarma darbesinde, seri izni korunur.
-                        }
-                    } else {
-                        intakeKurtarma.beklet();
-                    }
                 } else {
-                    if (sayac.dususte()) atisSay(hedefA, hedefB);
+                    if (sayac.dususte()) atisSay(hedefA);
                     else sayac.sifirla();
-                    intakeKurtarma.beklet();
                     if (!sonFeederManuel) iGuc = 0;
                 }
-                durum = kurtarma == IntakeKurtarma.Asama.GERI ? "ATES - INTAKE KURTARMA: GERI"
-                        : kurtarma == IntakeKurtarma.Asama.ILERI ? "ATES - INTAKE KURTARMA: ILERI"
-                        : besliyor ? "ATES - KESINTISIZ BESLIYOR"
+                durum = besliyor ? "ATES - KESINTISIZ BESLIYOR"
                         : beslemeBeklet ? "ATES - BOLGE DISINDA"
                         : !hizUygun ? "ATES - HAREKETLI RPM BEKLENIYOR"
-                        : (!hazir ? (NEKTAR_SHOOTER_KAPALI ? "ATES - SHOOTER HEDEF HIZI BEKLENIYOR"
-                                : "ATES - IKI SHOOTER DA HEDEF HIZI BEKLENIYOR")
-                        : "ATES - NISAN / KONUM BEKLENIYOR");
+                        : !hazir ? "ATES - SHOOTER HEDEF HIZI BEKLENIYOR"
+                        : "ATES - NISAN / KONUM BEKLENIYOR";
             } else {
                 besliyor = false;
                 sayac.sifirla();
-                intakeKurtarma.sifirla();
                 durum = !hazir ? "HIZLANIYOR"
-                        : NEKTAR_SHOOTER_KAPALI ? "HAZIR (shooter hedef hizda)" : "HAZIR (ikisi de hedef hizda)";
+                        : "HAZIR (shooter hedef hizda)";
             }
         } else {
             durum = "KAPALI";
@@ -572,7 +460,6 @@ public class Atici {
         }
 
         shooterA.gucVer(aGuc);
-        shooterB.gucVer(bGuc);
         if (sonFeederManuel) {
             fGuc = PcKontrol.feederGucu;   // elle feeder (kare / X)
         }
@@ -599,7 +486,6 @@ public class Atici {
     }
 
     // Son dörtlü kayıtta ardışık dipler arasında en küçük yükseliş 41 RPM.
-    // Tahmini top geçişi kurtarma zamanlayıcısını yeniler.
     static final class RpmCukuru {
         private static final double MIN_DUSUS = 70;
         private static final double MIN_YUKSELIS = 35;
@@ -636,29 +522,23 @@ public class Atici {
         }
     }
 
-    private void atisSay(double hedefA, double hedefB) {
-        double fark = hedefA - shooterA.rpm;
-        if (!NEKTAR_SHOOTER_KAPALI) fark = Math.max(fark, hedefB - shooterB.rpm);
-        if (sayac.guncelle(hedefA - fark, hedefA)) {
-            intakeKurtarma.sifirla();
+    private void atisSay(double hedefA) {
+        if (sayac.guncelle(shooterA.rpm, hedefA)) {
             atisSayisi++;
             sonDusus = sayac.sonDusus;
         }
     }
 
     private void kapat() {
-        intakeKurtarma.sifirla();
         besliyor = false;
         hazirlaniyor = false;
         sayac.sifirla();
         shooterA.sifirla();
-        shooterB.sifirla();
     }
 
     public void dur() {
         kapat();
         shooterA.gucVer(0);
-        shooterB.gucVer(0);
         feederVer(0);
         intakeVer(0);
     }
@@ -670,23 +550,17 @@ public class Atici {
         if (atisMesafesi >= 0) {
             sb.append(String.format("Mesafe   : girise %.0f mm -> RPM x%.3f (sayfa %s, %.0f mm'ye gore)\n",
                     atisMesafesi, AtisTablosu.carpan(atisMesafesi),
-                    NEKTAR_SHOOTER_KAPALI ? String.format("%.0f", PcKontrol.hedefRpm)
-                            : String.format("%.0f / %.0f", PcKontrol.hedefRpm, PcKontrol.hedefRpm2),
+                    String.format("%.0f", PcKontrol.hedefRpm),
                     AtisTablosu.REFERANS_MM));
-            if (AtisTablosu.cokYakin(enYuksekSayfaRpm(), atisMesafesi)) {
+            if (AtisTablosu.cokYakin(PcKontrol.hedefRpm, atisMesafesi)) {
                 sb.append(String.format("  UYARI: hucreye fazla yakin; gereken hiz %.0f RPM sinirini asiyor."
                         + " Top kisa kalabilir, daha uzaktan at (~1100 mm ve ustu).\n", AtisTablosu.EN_FAZLA_RPM));
             }
         }
         volanSatiri(sb, shooterA, hedef1(), PcKontrol.kF);
-        if (NEKTAR_SHOOTER_KAPALI) {
-            sb.append(shooterB.ad).append(" : IPTAL (nektar shooter; motor hic calismaz)\n");
-        } else {
-            volanSatiri(sb, shooterB, hedef2(), PcKontrol.kF2);
-        }
         if (hazirlaniyor && hazirOlmaSuresi >= 0) {
             sb.append(String.format("Hazir    : %s %.2f sn'de hedefe ulasti\n",
-                    NEKTAR_SHOOTER_KAPALI ? "shooter" : "ikisi", hazirOlmaSuresi));
+                    "shooter", hazirOlmaSuresi));
         }
         sb.append(String.format("Intake   : %s (%.0f%%; shooter acikken %.0f%%)  %s   Feeder %.0f%%  %s\n",
                 intakeAcik ? (flowerAcik ? "ACIK (flower ile acildi)" : "ACIK") : "kapali", INTAKE_NORMAL_GUC * 100,
