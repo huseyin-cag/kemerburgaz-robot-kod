@@ -192,11 +192,11 @@ public final class AtisTest {
         PcKontrol.odoFren = eski;
     }
 
-    private static int rampaMs(double akim) {
+    private static int rampaMs(double akim, int hareketMs) {
         double[] guc = new double[4], hedef = {1, 1, 1, 1};
         int ms = 0;
         while (guc[0] < .999999 && ms < 2000) {
-            boolean akici = Sase.akiciSurus(guc, hedef, akim, ms >= 200 ? 300 : 0);
+            boolean akici = Sase.akiciSurus(guc, hedef, akim, ms >= hareketMs ? 300 : 0);
             Sase.tekerGucunuSinirla(guc, hedef, .02, 2.5, akici);
             ms += 20;
         }
@@ -214,8 +214,11 @@ public final class AtisTest {
         assert !Sase.akiciSurus(g, h, 9, 400);
         Sase.tekerGucunuSinirla(g, h, .02, 2.5, false);
         assert g[0] < 0 && g[0] >= -.05;
-        assert rampaMs(17) == 680 && rampaMs(Double.NaN) == 680;
-        assert rampaMs(9) == 480;
+        assert !Sase.akiciSurus(new double[]{.149, .15, .15, .15}, new double[]{1,1,1,1}, 9, 400);
+        assert Sase.akiciSurus(new double[]{.15, .15, .15, .15}, new double[]{1,1,1,1}, 9, 400);
+        assert rampaMs(17, 100) == 680 && rampaMs(Double.NaN, 100) == 680;
+        assert rampaMs(9, 200) == 480;
+        assert rampaMs(9, 100) == 440;
     }
 
     public static void main(String[] args) {

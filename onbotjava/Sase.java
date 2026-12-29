@@ -244,13 +244,13 @@ public class Sase {
         gucYaz(3, sagArka, rampaGucu[3]);
     }
 
-    // İlk %30, tersleme, durma ve yüksek/belirsiz akımda toplam rampa korunur.
+    // İlk %15, tersleme, durma ve yüksek/belirsiz akımda toplam rampa korunur.
     // Yalnız sürücünün hareket halindeki düşük yükte hızlanmasında tek teker ayarı yeterli.
     static boolean akiciSurus(double[] guc, double[] hedef, double amper, double hiz) {
         if (!(amper > 0 && amper < SIGORTA_KORUMA_A * 0.8
                 && Double.isFinite(hiz) && hiz > AKICI_SURUS_ESIGI_MM_SN)) return false;
         for (int i = 0; i < guc.length; i++) {
-            if (guc[i] * hedef[i] <= 0 || Math.abs(guc[i]) < 0.30) return false;
+            if (guc[i] * hedef[i] <= 0 || Math.abs(guc[i]) < 0.15) return false;
         }
         return true;
     }
