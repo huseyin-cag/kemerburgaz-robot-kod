@@ -69,8 +69,9 @@ public class Chassis {
     /** Yana kayarken ön/arka kaymayı telafi katsayısı. Yana giderken yavaş kalıyorsa artır. */
     public static final double STRAFE_GAIN = 1.1;
 
-    // REV HD Hex (28 tık/tur) + UltraPlanetary 5:1 kartuş (gerçek oran 5.23:1), 104 mm teker
-    public static final double TICKS_PER_WHEEL_REV = 28.0 * 5.23;
+    // REV HD Hex motor mili 28 tık/tur. Teker oranı takımın bildirdiği nominal değerdir.
+    public static final double DRIVE_GEAR_REDUCTION = 12.0;
+    public static final double TICKS_PER_WHEEL_REV = 28.0 * DRIVE_GEAR_REDUCTION;
     public static final double WHEEL_DIAMETER_MM = 104.0;
     public static final double MM_PER_TICK = (Math.PI * WHEEL_DIAMETER_MM) / TICKS_PER_WHEEL_REV;
 
@@ -82,6 +83,10 @@ public class Chassis {
     private final List<LynxModule> hubs;
 
     public Chassis(HardwareMap hardwareMap) {
+        this(hardwareMap, USE_VELOCITY_CONTROL);
+    }
+
+    public Chassis(HardwareMap hardwareMap, boolean useVelocityControl) {
         leftFront = hardwareMap.get(DcMotorEx.class, "leftFront");
         leftBack = hardwareMap.get(DcMotorEx.class, "leftBack");
         rightFront = hardwareMap.get(DcMotorEx.class, "rightFront");
@@ -94,10 +99,12 @@ public class Chassis {
 
         for (DcMotorEx motor : motors()) {
             motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-            motor.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
-            motor.setMode(USE_VELOCITY_CONTROL
-                    ? DcMotor.RunMode.RUN_USING_ENCODER
-                    : DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+            if (useVelocityControl) {
+                motor.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+                motor.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
+            } else {
+                motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+            }
         }
 
         // Enkoderleri tek seferde toplu oku: döngü süresini kısaltır.

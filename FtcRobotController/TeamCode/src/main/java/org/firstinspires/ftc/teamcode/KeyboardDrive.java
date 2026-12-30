@@ -29,7 +29,7 @@ public class KeyboardDrive extends OpMode {
 
     @Override
     public void init() {
-        chassis = new Chassis(hardwareMap);
+        chassis = new Chassis(hardwareMap, false);
         WebControlServer.setStatus("INIT tamam. START'a bas.");
     }
 
@@ -84,14 +84,12 @@ public class KeyboardDrive extends OpMode {
         String text = String.format(
                 "Baglanti : %s\nMod      : %s merkezli\nHiz      : %.0f%%\n"
                         + "Konum    : X %.0f mm   Y %.0f mm\nAci      : %.1f derece\n"
-                        + "Pinpoint : %s\nEnkoder  : LF %d  RF %d  LB %d  RB %d",
+                        + "Pinpoint : %s\nTeker motor modu: RUN_WITHOUT_ENCODER",
                 fresh ? "VAR" : "YOK (robot durdu)",
                 useField ? "SAHA" : "ROBOT",
                 speed * 100,
                 chassis.getX(), chassis.getY(), chassis.getHeadingDeg(),
-                chassis.pinpoint.getDeviceStatus(),
-                chassis.leftFront.getCurrentPosition(), chassis.rightFront.getCurrentPosition(),
-                chassis.leftBack.getCurrentPosition(), chassis.rightBack.getCurrentPosition());
+                chassis.pinpoint.getDeviceStatus());
         WebControlServer.setStatus(text);
         telemetry.addLine(text);
     }

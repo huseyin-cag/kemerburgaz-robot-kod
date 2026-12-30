@@ -14,7 +14,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
 import java.util.List;
 
 /**
- * Mecanum şase: 4 x REV HD Hex (UltraPlanetary 5:1), 104 mm goBILDA mecanum teker.
+ * Mecanum şase: 4 x REV HD Hex (nominal 12:1 redüksiyon), 104 mm goBILDA mecanum teker.
  *   Hız geri beslemesi : motor enkoderleri (RUN_USING_ENCODER)
  *   Konum ve açı       : goBILDA Pinpoint + 2 odometry pod
  *
